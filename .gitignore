@@ -1,0 +1,26 @@
+# Python / Build caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# ROS 2 colcon build outputs
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+
+# Large regeneratable / legacy CAD binaries (>10 MB)
+# Regenerate ramu_full_assembly.step with: python3 cad/ramu_build123d.py
+cad/ramu_full_assembly.step
+cad/dobby_full_assembly.step
+cad/dobby.f3d
+cad/build_dobby.py
+cad/so101/*.step
+cad/so101/*.brep

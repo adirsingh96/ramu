@@ -1,0 +1,2514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ramu — Dual-Arm Mobile Fetch Robot | Final Assembly Blueprint & Component Review</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --bg-card: #121a2b;
+    --bg-card-2: #182338;
+    --border: #253452;
+    --border-hi: #3a5280;
+    --text: #e6eefc;
+    --text-muted: #93a7cc;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --cyan: #22d3ee;
+    --pink: #f472b6;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    font-size: 14.5px;
+    background-image:
+      radial-gradient(circle at 12% 8%, rgba(56,189,248,0.08), transparent 36%),
+      radial-gradient(circle at 88% 15%, rgba(129,140,248,0.08), transparent 40%);
+  }
+
+  /* Navigation */
+  .topnav {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: rgba(11, 16, 27, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: 0.2px;
+  }
+  .brand-badge {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: #06101f;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    letter-spacing: 0.6px;
+  }
+  .nav-links {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .nav-links a {
+    color: var(--text-muted);
+    text-decoration: none;
+    padding: 5px 11px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    transition: all 0.15s;
+  }
+  .nav-links a:hover { color: var(--text); background: var(--bg-card-2); }
+  .print-btn {
+    background: var(--bg-card-2);
+    color: var(--text);
+    border: 1px solid var(--border-hi);
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .print-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Layout */
+  .container {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 28px 24px 80px;
+  }
+  section { margin-bottom: 44px; scroll-margin-top: 72px; }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(145deg, rgba(18,26,43,0.96), rgba(24,35,56,0.92));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px 30px;
+    margin-bottom: 32px;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(rgba(56,189,248,0.04) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(56,189,248,0.04) 1px, transparent 1px);
+    background-size: 28px 28px;
+    pointer-events: none;
+  }
+  .hero-content { position: relative; z-index: 1; }
+  .hero h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.4px; margin-bottom: 8px; }
+  .hero p { color: var(--text-muted); max-width: 880px; margin-bottom: 20px; font-size: 15px; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 12px;
+  }
+  .kpi {
+    background: rgba(11, 16, 27, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 15px;
+  }
+  .kpi-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--text-muted); }
+  .kpi-val { font-size: 20px; font-weight: 800; color: var(--accent); margin-top: 3px; font-family: var(--mono); }
+  .kpi-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+  /* Section Headings */
+  .sec-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .sec-head h2 { font-size: 21px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  .sec-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: rgba(56,189,248,0.14);
+    color: var(--accent);
+    border: 1px solid rgba(56,189,248,0.35);
+    padding: 2px 8px;
+    border-radius: 5px;
+  }
+  .sec-sub { color: var(--text-muted); font-size: 13px; }
+
+  /* Cards */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 20px;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 18px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 15px; }
+
+  /* Assembly Viewer */
+  .viewer-shell {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .viewer-toolbar {
+    background: var(--bg-card-2);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .tab-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab-btn {
+    background: rgba(11,16,27,0.65);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tab-btn:hover { color: var(--text); border-color: var(--border-hi); }
+  .tab-btn.active {
+    background: rgba(56,189,248,0.16);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .preset-group { display: flex; gap: 6px; flex-wrap: wrap; }
+  .preset-btn {
+    background: transparent;
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .preset-btn:hover, .preset-btn.active {
+    color: var(--green);
+    border-color: var(--green);
+    background: rgba(52,211,153,0.1);
+  }
+
+  .viewer-body {
+    display: grid;
+    grid-template-columns: 1fr 330px;
+    min-height: 540px;
+  }
+  @media (max-width: 980px) {
+    .viewer-body { grid-template-columns: 1fr; }
+  }
+  .canvas-stage {
+    position: relative;
+    background: #080d17;
+    background-image:
+      linear-gradient(rgba(56,189,248,0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56,189,248,0.05) 1px, transparent 1px);
+    background-size: 24px 24px;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    overflow: hidden;
+    min-height: 560px;
+  }
+  .canvas-stage svg, .canvas-stage canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+  }
+  .canvas-stage canvas:active { cursor: grabbing; }
+  .stage-hint {
+    position: absolute;
+    bottom: 10px;
+    left: 12px;
+    background: rgba(11,16,27,0.85);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .inspector-panel {
+    border-left: 1px solid var(--border);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: #0f1726;
+  }
+  .ctrl-block {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .ctrl-block label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  .ctrl-val { font-family: var(--mono); color: var(--accent); }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .telemetry-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .tele-item {
+    background: rgba(11,16,27,0.7);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .tele-k { font-size: 11px; color: var(--text-muted); }
+  .tele-v { font-size: 14px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .status-ok { color: var(--green); }
+  .status-warn { color: var(--amber); }
+  .status-bad { color: var(--red); }
+
+  .hotspot-info {
+    background: rgba(56,189,248,0.07);
+    border: 1px solid rgba(56,189,248,0.3);
+    border-radius: 10px;
+    padding: 12px;
+    font-size: 13px;
+  }
+  .hotspot-info h4 { color: var(--accent); font-size: 14px; margin-bottom: 5px; }
+  .hotspot-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .hs-pill {
+    font-size: 11.5px;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .hs-pill:hover, .hs-pill.active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(56,189,248,0.12);
+  }
+
+  /* Audit / Review Cards */
+  .audit-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--amber);
+    border-radius: 10px;
+    padding: 15px 16px;
+  }
+  .audit-card.critical { border-left-color: var(--red); }
+  .audit-card.upgrade { border-left-color: var(--green); }
+  .audit-card.info { border-left-color: var(--accent); }
+  .audit-tag {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    margin-bottom: 6px;
+  }
+  .tag-red { background: rgba(248,113,113,0.16); color: var(--red); }
+  .tag-amber { background: rgba(251,191,36,0.16); color: var(--amber); }
+  .tag-green { background: rgba(52,211,153,0.16); color: var(--green); }
+  .tag-blue { background: rgba(56,189,248,0.16); color: var(--accent); }
+  .audit-card h3 { font-size: 15px; margin-bottom: 6px; }
+  .audit-card p { font-size: 13.2px; color: var(--text-muted); margin-bottom: 8px; }
+  .audit-fix {
+    background: rgba(52,211,153,0.08);
+    border: 1px solid rgba(52,211,153,0.25);
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 12.8px;
+    color: #c6f6e5;
+  }
+
+  /* BOM Controls & Tables */
+  .bom-config {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .cfg-box {
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .cfg-box label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; font-weight: 600; }
+  .cfg-box select {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border-hi);
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 13px;
+  }
+  .bom-summary-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    background: linear-gradient(90deg, rgba(56,189,248,0.12), rgba(129,140,248,0.12));
+    border: 1px solid rgba(56,189,248,0.35);
+    border-radius: 11px;
+    padding: 14px 18px;
+    margin-bottom: 16px;
+  }
+  .bom-total-num { font-size: 24px; font-weight: 800; font-family: var(--mono); color: var(--accent); }
+
+  .table-wrap { overflow-x: auto; border-radius: 11px; border: 1px solid var(--border); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.2px; }
+  th {
+    background: var(--bg-card-2);
+    color: var(--text-muted);
+    font-weight: 700;
+    text-align: left;
+    padding: 10px 12px;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 1px solid var(--border);
+  }
+  td {
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(37,52,82,0.65);
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr.cat-row td {
+    background: rgba(56,189,248,0.07);
+    color: var(--accent);
+    font-weight: 800;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    padding: 7px 12px;
+  }
+  tr.checked-row { opacity: 0.52; }
+  tr.checked-row td:nth-child(2) { text-decoration: line-through; }
+  .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+  .badge {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-left: 5px;
+    vertical-align: middle;
+  }
+  .b-new { background: rgba(52,211,153,0.16); color: var(--green); border: 1px solid rgba(52,211,153,0.35); }
+  .b-fix { background: rgba(248,113,113,0.16); color: var(--red); border: 1px solid rgba(248,113,113,0.35); }
+  .b-opt { background: rgba(251,191,36,0.16); color: var(--amber); border: 1px solid rgba(251,191,36,0.35); }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+
+  /* Pinout badge */
+  .pin-chip {
+    display: inline-block;
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 12px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(129,140,248,0.18);
+    color: #c7d2fe;
+    border: 1px solid rgba(129,140,248,0.4);
+  }
+  .pin-warn {
+    background: rgba(248,113,113,0.16);
+    color: var(--red);
+    border-color: rgba(248,113,113,0.4);
+  }
+
+  /* Phases */
+  .phase-list { display: grid; gap: 14px; }
+  .phase-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    gap: 14px;
+  }
+  .phase-num {
+    width: 48px; height: 48px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(56,189,248,0.2), rgba(129,140,248,0.2));
+    border: 1px solid rgba(56,189,248,0.45);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-weight: 800; font-size: 18px; color: var(--accent);
+  }
+  .phase-card h3 { font-size: 15.5px; margin-bottom: 5px; }
+  .phase-card ul { padding-left: 18px; color: var(--text-muted); font-size: 13.5px; }
+  .phase-card li { margin-bottom: 4px; }
+  .phase-gate {
+    margin-top: 8px;
+    font-size: 12.5px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(251,191,36,0.09);
+    border: 1px solid rgba(251,191,36,0.3);
+    color: #fde68a;
+  }
+
+  /* Checklist */
+  .check-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(37,52,82,0.55);
+    cursor: pointer;
+  }
+  .check-item:last-child { border-bottom: none; }
+  .check-item input[type="checkbox"] {
+    width: 17px; height: 17px; margin-top: 2px; accent-color: var(--green); cursor: pointer;
+  }
+  .check-item.done span { text-decoration: line-through; color: var(--text-muted); }
+
+  /* Print styles */
+  @media print {
+    body { background: #fff; color: #111; }
+    .topnav, .preset-group, .stage-hint, .print-btn, .bom-config { display: none !important; }
+    .card, .hero, .audit-card, .phase-card, .viewer-shell { background: #fff; border-color: #ccc; color: #111; }
+    .text-muted, p, li, td { color: #222 !important; }
+    .viewer-body { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="topnav">
+  <div class="brand">
+    <span class="brand-badge">RAMU PRINT-FIRST</span>
+    <span>Dual-Arm Mobile Fetch Robot Blueprint</span>
+  </div>
+  <div class="nav-links">
+    <a href="#visualizer">3D &amp; Reach Assembly</a>
+    <a href="#review">Component Review (13 Fixes)</a>
+    <a href="#bom">Final BOM &amp; Cost</a>
+    <a href="#wiring">Power, Wiring &amp; 0V Dock</a>
+    <a href="#pinout">ESP32-S3 Pinout</a>
+    <a href="#cuts">Cut List, Holes &amp; Prints</a>
+    <a href="#assembly">8-Phase Build</a>
+    <a href="#checklist">Pre-Order Check</a>
+  </div>
+  <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
+</nav>
+
+<div class="container">
+
+  <!-- HERO -->
+  <header class="hero">
+    <div class="hero-content">
+      <h1>Ramu: Kitchen-Height Dual-Arm Mobile Fetch Robot</h1>
+      <p>
+        End-to-end engineering assembly guide &amp; reviewed India-sourced Bill of Materials built around your existing
+        <strong>2&times; LeRobot SO-101 arms</strong>, <strong>onboard Linux laptop (i5-8300H / GTX 1050 Ti)</strong>,
+        and <strong>Android phone head camera</strong>. Features a <strong>1.2&nbsp;m 4040 closed-loop Z-axis lift</strong>
+        (clearing standard 864&nbsp;mm Indian kitchen counters), <strong>3-wheel 100&nbsp;mm omni drive with encoders</strong>,
+        <strong>12.8&nbsp;V LiFePO4 battery</strong>, and a <strong>dual-side Zero-Volt auto-charging dock</strong>.
+      </p>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Total Height &amp; Footprint</div>
+          <div class="kpi-val">1.32 m &times; 500 mm</div>
+          <div class="kpi-sub">4.3 ft tall &bull; 500 mm &Oslash; base</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Shoulder Z-Travel</div>
+          <div class="kpi-val">180 &rarr; 1,050 mm</div>
+          <div class="kpi-sub">Clears 864–915 mm kitchen counters</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Estimated Mass</div>
+          <div class="kpi-val">~15.5 kg</div>
+          <div class="kpi-sub">Low CG w/ laptop + LiFePO4 on deck</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Reviewed BOM Total</div>
+          <div class="kpi-val" id="hero-bom-total">₹35,222</div>
+          <div class="kpi-sub">India-sourced (excl. shipping)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Audit Fixes Applied</div>
+          <div class="kpi-val" style="color:var(--green)">13 Catches</div>
+          <div class="kpi-sub">Print-first 6-cut frame &amp; safety fixes</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- SECTION 1: INTERACTIVE ASSEMBLY VISUALIZER -->
+  <section id="visualizer">
+    <div class="sec-head">
+      <h2><span class="sec-num">01</span> Interactive Final Assembly &amp; 3D Reach Visualizer</h2>
+      <span class="sec-sub">Drag the 3D view to orbit, slide Z-Axis height &amp; arm reach, or click any subsystem for details</span>
+    </div>
+
+    <div class="viewer-shell">
+      <div class="viewer-toolbar">
+        <div class="tab-group" id="viewTabs">
+          <button class="tab-btn active" data-view="iso3d">3D Isometric Assembly (Orbit)</button>
+          <button class="tab-btn" data-view="side">Side Profile &amp; Kitchen Reach</button>
+          <button class="tab-btn" data-view="top">Top-Down Base &amp; CG Map</button>
+        </div>
+        <div class="preset-group">
+          <button class="preset-btn" data-preset="floor">Floor Pickup (200 mm)</button>
+          <button class="preset-btn" data-preset="drive">Safe Drive (300 mm)</button>
+          <button class="preset-btn active" data-preset="kitchen">Kitchen Counter (980 mm)</button>
+          <button class="preset-btn" data-preset="dock">Auto-Dock Mode</button>
+        </div>
+      </div>
+
+      <div class="viewer-body">
+        <div class="canvas-stage" id="canvasStage">
+          <canvas id="isoCanvas" width="880" height="540"></canvas>
+          <svg id="sideSvg" viewBox="0 0 920 560" style="display:none"></svg>
+          <svg id="topSvg" viewBox="0 0 880 540" style="display:none"></svg>
+          <div class="stage-hint" id="stageHint">Drag mouse to rotate 3D robot &bull; Scroll to zoom &bull; Adjust Z-height on right</div>
+        </div>
+
+        <aside class="inspector-panel">
+          <div class="ctrl-block">
+            <label>
+              <span>Z-Axis Shoulder Height</span>
+              <span class="ctrl-val" id="zValText">980 mm</span>
+            </label>
+            <input type="range" id="zSlider" min="180" max="1050" value="980" step="5" />
+          </div>
+
+          <div class="ctrl-block">
+            <label>
+              <span>SO-101 Arm Extension</span>
+              <span class="ctrl-val" id="armValText">75% (340 mm)</span>
+            </label>
+            <input type="range" id="armSlider" min="10" max="100" value="75" step="1" />
+          </div>
+
+          <div class="ctrl-block">
+            <label>
+              <span>Auto-Dock Engagement</span>
+              <span class="ctrl-val" id="dockValText">Undocked</span>
+            </label>
+            <input type="range" id="dockSlider" min="0" max="100" value="0" step="5" />
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="tele-item">
+              <div class="tele-k">Counter Clearance</div>
+              <div class="tele-v status-ok" id="teleClear">+116 mm</div>
+            </div>
+            <div class="tele-item">
+              <div class="tele-k">Tip-Over Margin</div>
+              <div class="tele-v status-ok" id="teleCg">SAFE</div>
+            </div>
+            <div class="tele-item">
+              <div class="tele-k">Safe Drive Mode</div>
+              <div class="tele-v status-warn" id="teleDrive">PARK ONLY</div>
+            </div>
+            <div class="tele-item">
+              <div class="tele-k">Dock Relay State</div>
+              <div class="tele-v" id="teleDock" style="color:var(--text-muted)">0.0 V (OPEN)</div>
+            </div>
+          </div>
+
+          <div class="hotspot-info" id="hotspotBox">
+            <h4 id="hsTitle">Dual SO-101 Arms + Dual MGN12H Carriage</h4>
+            <p id="hsDesc">
+              Mounted on a 4-wall rigid carriage riding on TWO MGN12H linear blocks (spaced 90 mm apart on a single 1000 mm rail).
+              Reaches 440–460 mm forward; TPU 95A finger pads grip mugs/remotes safely.
+            </p>
+            <div class="hotspot-list" id="hsPills"></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: CRITICAL COMPONENT REVIEW -->
+  <section id="review">
+    <div class="sec-head">
+      <h2><span class="sec-num">02</span> Deep Engineering Review — 13 Catches Fixed Before You Buy</h2>
+      <span class="sec-sub">Cross-checked every mechanical, electrical, thermal, and pinout assumption from the Gemini chat</span>
+    </div>
+
+    <div class="grid-3">
+      <div class="audit-card critical">
+        <span class="audit-tag tag-red">Catch #1 &bull; Safety Hazard</span>
+        <h3>Robot's Own Rear Charge Pads Were Live (100A Short Risk!)</h3>
+        <p>The previous plan put a 0V safety relay inside the wall dock, but wired the robot's rear charging contacts straight to the 12.8V 100A LiFePO4 battery. Backing into a metal chair leg would weld and spark violently.</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Put a <strong>20A Ideal Diode (anti-backflow module, ₹220)</strong> + <strong>10A inline fuse</strong> on the robot's charge inlet. Current only flows IN; robot pads measure 0V externally.</div>
+      </div>
+
+      <div class="audit-card critical">
+        <span class="audit-tag tag-red">Catch #2 &bull; Hardware Mismatch</span>
+        <h3>4040 Mast vs. MGN12H Rail &amp; 2040 Hardware Kit</h3>
+        <p>Upgrading the mast from 2040 (6 mm slot) to 4040 (8 mm slot) broke the old BOM's M5 2040 kit. Worse, an MGN12H rail uses <strong>M3 screws</strong>, and normal M3 T-nuts fall right through a 4040 slot!</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Order <strong>40-series (8 mm slot) M3 sliding T-nuts (25 pcs) + M3&times;10 mm SHCS</strong> for the rail, plus <strong>40-series M8/M6 T-nuts &amp; 40&times;40 cast gussets</strong> for the mast frame.</div>
+      </div>
+
+      <div class="audit-card critical">
+        <span class="audit-tag tag-red">Catch #3 &bull; Burnt Sensor</span>
+        <h3>INA219 (±3.2A) Will Burn Under a 5A LiFePO4 Charger</h3>
+        <p>The recommended stock ₹105 INA219 breakout uses a tiny 0.1 &Omega; 1/4W shunt capped at 3.2A. Running a 5A charger through it dissipates 2.5W and fries the shunt resistor immediately.</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Replaced with an <strong>ACS712-20A Hall-effect current sensor</strong> (or <strong>INA226 + external 20A shunt</strong>, ~₹180) so 5A charging &amp; 20A peaks read safely with zero heat.</div>
+      </div>
+
+      <div class="audit-card">
+        <span class="audit-tag tag-amber">Catch #4 &bull; Missing Core Part</span>
+        <h3>No Base Chassis Plate or Rear Mast Braces in Old BOM</h3>
+        <p>The previous BOM omitted the actual 450–500 mm base deck and diagonal braces. A 1.2 m tall 4040 mast + 15.5 kg mass cannot mount onto a thin 3D-printed PLA plate without cracking.</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Added a <strong>500 mm &Oslash; 12 mm Marine Plywood (or 5 mm Al) base plate</strong> + <strong>2&times; 500 mm rear diagonal struts</strong> + <strong>front anti-tip ball caster</strong> (3–5 mm floor clearance).</div>
+      </div>
+
+      <div class="audit-card">
+        <span class="audit-tag tag-amber">Catch #5 &bull; Mechanical Whip &amp; Sag</span>
+        <h3>1000 mm T8 Screw Whip + Helical Coupler Stretch</h3>
+        <p>Spinning a 1000 mm T8 screw at 1000 RPM exceeds its ~650 RPM critical whip speed! Also, a ₹61 helical coupler stretches under 2.5 kg vertical load and puts axial thrust straight onto NEMA 17 bearings.</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Cap Z-axis firmware to <strong>&le; 400 RPM (53 mm/s)</strong>; swap helical coupler for a <strong>5&rarr;8 mm Jaw (Plum) coupler</strong>; add a <strong>2nd KFL08 bottom bearing + 8 mm collar</strong> to carry axial weight.</div>
+      </div>
+
+      <div class="audit-card upgrade">
+        <span class="audit-tag tag-green">Catch #6 &bull; Rigidity Upgrade</span>
+        <h3>Dual MGN12H Carriage Blocks Prevent Arm Nodding</h3>
+        <p>Two SO-101 arms reaching 450 mm forward create ~6.2 N&middot;m of pitching torque on a single 45 mm MGN12H block, causing noticeable front-back wobble during precise grasps.</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Add a <strong>2nd MGN12H block (₹420)</strong> spaced 90 mm below the first on the same 1000 mm rail. Eliminates arm sag while keeping ~850 mm travel (180&rarr;1,050 mm shoulder height).</div>
+      </div>
+
+      <div class="audit-card critical">
+        <span class="audit-tag tag-red">Catch #7 &bull; Voltage Trap</span>
+        <h3>14.6V LiFePO4 Charging vs. 7.4V / 12V SO-101 Servos</h3>
+        <p>While docked, the LiFePO4 rail rises to <strong>14.6V</strong>. That instantly destroys 7.4V STS3215 servos AND exceeds the 12.6V safe max of 12V STS3215 servos if powered on the dock!</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Check your servo sticker first. Always feed SO-101 arms through a dedicated <strong>15–20A regulated buck converter</strong> (7.4V for 7.4V arms, or 12.0V regulated for 12V arms).</div>
+      </div>
+
+      <div class="audit-card">
+        <span class="audit-tag tag-amber">Catch #8 &bull; Battery Spec Check</span>
+        <h3>Scooter LiFePO4 "12Ah PbEq" Mislabeling Trap</h3>
+        <p>Many scooter starter batteries labeled "12V 12Ah" are actually 12Ah Lead-Acid Equivalent (only 4–6Ah real LiFePO4!). Also check whether the BMS supports simultaneous charge &amp; discharge.</p>
+        <div class="audit-fix"><strong>Verify Before Buying:</strong> Confirm explicit <strong>153.6 Wh (true 12Ah, 1.4–1.6 kg)</strong> and <strong>Common-Port BMS</strong> with &ge;20A continuous discharge and &ge;5A charge rating.</div>
+      </div>
+
+      <div class="audit-card info">
+        <span class="audit-tag tag-blue">Catch #9 &bull; Pinout &amp; Motor Sizing</span>
+        <h3>ESP32-S3 N16R8 PSRAM Pins + 60 RPM vs. 200 RPM</h3>
+        <p>On ESP32-S3 N16R8, <strong>GPIOs 35, 36, 37 are reserved for Octal PSRAM</strong> (using them crashes boot!). Also, 200 RPM JGB37-520 motors lack torque (~3.5 kg&middot;cm) for a 15.5 kg robot over rugs.</p>
+        <div class="audit-fix"><strong>Fix Added:</strong> Pinout below strictly avoids GPIOs 0, 3, 19–20, 26–32, 35–37, 45–46. Locked drive choice to <strong>3&times; JGB37-520 60 RPM</strong> (0.31 m/s, ~11 kg&middot;cm rated) or <strong>IG45 100 RPM</strong> for heavy loads.</div>
+      </div>
+
+      <div class="audit-card critical">
+        <span class="audit-tag tag-red">Catch #10 &bull; CAD Hole Audit (12 Misaligned)</span>
+        <h3>Motor Pod Radial Flanges Missed 2020 T-Slots by 12–26 mm</h3>
+        <p>An automated hole-to-centerline check across all 38 chassis fasteners revealed <strong>12 misaligned holes</strong> on the 3 radial omni motor pods (oriented at &plusmn;60&deg; / 180&deg; while the 2020 subframe T-slots are orthogonal at X = 34.5/95.5, Y = &plusmn;125, and X = &minus;155/&minus;210).</p>
+        <div class="audit-fix"><strong>Fix Verified (0.0 mm error):</strong> Redesigned all 3 Motor Pods with <strong>orthogonal saddle flanges</strong> spanning <code>MastBack_420</code> + <code>MastFront_420</code> (M1/M2) and <code>RearEnd_229</code> + <code>RearMotor_229</code> (M3). All 12 M5 holes now align dead-center on T-slot channels.</div>
+      </div>
+
+      <div class="audit-card warn">
+        <span class="audit-tag tag-amber">Catch #11 &bull; Real SO-101 &amp; Carriage Assembly</span>
+        <h3>Floating Carriage Wings, Phone M4 &amp; Real Base_SO101 Holes</h3>
+        <p>The 3-piece split carriage originally had no horizontal fasteners joining the left/right wings to the center hub, the Phone Cradle lacked a rear bolt flange, and placeholder arm plates didn't match the open-source <code>SO101_Assembly.step</code> footprint.</p>
+        <div class="audit-fix"><strong>Fix Verified:</strong> Added <strong>6 mm bolted lap-joint splice tongues</strong> + 2&times; M5 concentric bolts per side, a rear M4 flange on the Phone Cradle, a rear-left Drag-Chain Entry Arm on the center hub, and exact M5 hole patterns extracted directly from <code>Base_SO101</code>.</div>
+      </div>
+
+      <div class="audit-card warn">
+        <span class="audit-tag tag-amber">Catch #12 &bull; Floating Mast &amp; Chassis Brackets</span>
+        <h3>NEMA 17 Wrench Access + Floating Buck, E-Stop &amp; USB Hub</h3>
+        <p>Bottom NEMA 17, dual KFL08 bearings, Buck converter, E-Stop button, and USB 3.0 Hub lacked explicit 4040/2020 T-slot flanges (or blocked vertical hex-key access on the bottom NEMA 17 mount).</p>
+        <div class="audit-fix"><strong>Fix Verified:</strong> Converted NEMA 17 mount to an <strong>inverted top-flange saddle</strong> (4&times; M6 side cheek bolts, open M3 access), gave both KFL08 mounts 4040 straddle cheeks, integrated E-Stop &amp; Buck directly into <code>PETG_RearCorner_L/R</code>, and unified all front boards + USB Hub onto one <code>PLA_Front_Electronics_Deck</code>.</div>
+      </div>
+
+      <div class="audit-card critical">
+        <span class="audit-tag tag-red">Catch #13 &bull; Print-First Simplification (6 Cuts!)</span>
+        <h3>15 Coplanar Butt-Joint Metal Cuts Were Hard to Align by Hand</h3>
+        <p>A coplanar 2020 butt-joint subframe (15 aluminium bars across 7 lengths + 20 corner L-brackets) twists out of square if a single hacksaw cut is 1 mm short or 1&deg; off. Meanwhile, printing the <em>entire</em> chassis in plastic causes <strong>3.73 mm instant sag &rarr; ~13 mm creep</strong> under 16 kg.</p>
+        <div class="audit-fix"><strong>Print-First Solution:</strong> Keep <strong>ONLY 8 straight metal studs</strong> (<code>1&times; 1.2 m 4040</code> + <code>3&times; 1 m 2020</code> = <strong>6 rough straight cuts</strong>). Rails &amp; crossbars <strong>stack like a log cabin (zero butt-joints, zero 2020 L-brackets!)</strong> inside 3D-printed PETG locating blocks that guarantee 90.0&deg; squareness even with <strong>&plusmn;10–15 mm cut error</strong>! Sag stays <strong>0.12 mm</strong> (0.00 mm creep) and mast stiffness hits <strong>21.7 Hz (X) / 17.4 Hz (Y)</strong>.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: INTERACTIVE BOM & COST CALCULATOR -->
+  <section id="bom">
+    <div class="sec-head">
+      <h2><span class="sec-num">03</span> Final Reviewed Bill of Materials (India-Sourced)</h2>
+      <span class="sec-sub">Configure your exact hardware options below &bull; Checkboxes save automatically in your browser</span>
+    </div>
+
+    <div class="bom-config">
+      <div class="cfg-box">
+        <label for="cfgStage">0. Build Stage (Split Project — Recommended!)</label>
+        <select id="cfgStage">
+          <option value="stage1" selected>Stage 1 Only: Autonomous Base + Localization + Auto-Dock</option>
+          <option value="stage2">Stage 2 Add-On Only: 1.2 m Mast + Z-Lift + Dual SO-101 Arms</option>
+          <option value="full">Full Robot (Stage 1 + Stage 2 Combined)</option>
+        </select>
+      </div>
+      <div class="cfg-box">
+        <label for="cfgLidar">1. Home SLAM / Localization Sensor</label>
+        <select id="cfgLidar">
+          <option value="cam" selected>Phone Camera + IMU + Rear Dock Cam (₹0 Extra SLAM Sensor)</option>
+          <option value="lidar">Add LD19 / RPLIDAR C1 360&deg; 2D LiDAR (+₹4,950 — Dark/Marble Proof)</option>
+        </select>
+      </div>
+      <div class="cfg-box">
+        <label for="cfgDrive">2. Drive Motor Tier (100 mm Omni Wheels)</label>
+        <select id="cfgDrive">
+          <option value="std" selected>Standard 15–18 kg: 3&times; JGB37-520 60 RPM (₹3,990)</option>
+          <option value="heavy">Heavy 25–40 kg: 3&times; IG45 100 RPM + 8mm Hubs + Shifters (+₹7,020)</option>
+        </select>
+      </div>
+      <div class="cfg-box">
+        <label for="cfgServo">3. Stage-2 SO-101 Servo Voltage</label>
+        <select id="cfgServo">
+          <option value="7.4v" selected>7.4V STS3215 (adds 7.4V 20A Buck in Stage 2 — ₹650)</option>
+          <option value="12v">12V STS3215 (adds 12V 15A Reg Buck-Boost in Stage 2 — ₹850)</option>
+        </select>
+      </div>
+      <div class="cfg-box">
+        <label for="cfgLaptop">4. Onboard Laptop Battery Health</label>
+        <select id="cfgLaptop">
+          <option value="healthy" selected>Healthy Battery (runs 60–90 min; no 19V converter yet)</option>
+          <option value="weak">Weak/Dead Battery (adds 19V 10A 190W Buck-Boost — +₹2,999)</option>
+        </select>
+      </div>
+      <div class="cfg-box">
+        <label for="cfgBench">5. Desk Testing Power Supply</label>
+        <select id="cfgBench">
+          <option value="no" selected>Skip Bench SMPS (already have 12V supply)</option>
+          <option value="yes">Add 12V 20A SMPS Bench Supply (+₹950, Recommended)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="bom-summary-bar">
+      <div>
+        <div style="font-size:12px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.6px">Configured Hardware Subtotal (Excl. Shipping)</div>
+        <div class="bom-total-num" id="bomTotal">₹35,222</div>
+      </div>
+      <div>
+        <div style="font-size:12px;color:var(--text-muted)">Est. With Multi-Vendor Shipping (~6%)</div>
+        <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--green)" id="bomShipTotal">₹37,300</div>
+      </div>
+      <div>
+        <div style="font-size:12px;color:var(--text-muted)">Remaining to Buy (Unchecked Items)</div>
+        <div style="font-size:18px;font-weight:700;font-family:var(--mono);color:var(--amber)" id="bomRemaining">₹35,222</div>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-muted);max-width:300px">
+        <strong>Already Owned (₹0):</strong> 2&times; SO-101 Arms + USB-to-TTL boards, Linux Laptop (i5-8300H/GTX 1050 Ti), Android Phone, 3D Printer + PLA.
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:36px">Got</th>
+            <th>Component &amp; Exact Spec to Verify</th>
+            <th style="width:52px" class="num">Qty</th>
+            <th style="width:92px" class="num">Unit (₹)</th>
+            <th style="width:100px" class="num">Total (₹)</th>
+            <th style="width:170px">India Supplier</th>
+          </tr>
+        </thead>
+        <tbody id="bomBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 4: POWER & ZERO-VOLT DOCK SCHEMATIC -->
+  <section id="wiring">
+    <div class="sec-head">
+      <h2><span class="sec-num">04</span> Power Distribution &amp; Dual-Side Zero-Volt Auto-Dock Schematic</h2>
+      <span class="sec-sub">Star ground architecture &bull; 0V on both wall dock AND robot pads when undocked &bull; 3.3V-safe BTS7960 logic</span>
+    </div>
+
+    <div class="card" style="padding:14px;overflow-x:auto">
+      <svg viewBox="0 0 1180 510" style="width:100%;min-width:860px;height:auto;display:block">
+        <defs>
+          <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,1 L9,5 L0,9 z" fill="#f87171"/>
+          </marker>
+          <marker id="arrGrn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,1 L9,5 L0,9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arrCyn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/>
+          </marker>
+          <marker id="arrAmb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,1 L9,5 L0,9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+
+        <!-- Background Zone Boxes -->
+        <rect x="12" y="14" width="320" height="480" rx="12" fill="#0d1526" stroke="#38bdf8" stroke-dasharray="6 4" stroke-width="1.5"/>
+        <text x="28" y="38" fill="#38bdf8" font-size="13" font-weight="800" font-family="sans-serif">WALL AUTO-CHARGING DOCK (0V WHEN EMPTY)</text>
+
+        <rect x="355" y="14" width="812" height="480" rx="12" fill="#0d1526" stroke="#34d399" stroke-width="1.5"/>
+        <text x="372" y="38" fill="#34d399" font-size="13" font-weight="800" font-family="sans-serif">ONBOARD ROBOT POWER &amp; CONTROL ARCHITECTURE (RAMU)</text>
+
+        <!-- DOCK: AC Charger -->
+        <rect x="32" y="64" width="175" height="72" rx="8" fill="#182338" stroke="#64748b"/>
+        <text x="119" y="88" text-anchor="middle" fill="#e6eefc" font-size="12.5" font-weight="700">14.6V 5A CC/CV</text>
+        <text x="119" y="105" text-anchor="middle" fill="#93a7cc" font-size="11">LiFePO4 Charger</text>
+        <text x="119" y="122" text-anchor="middle" fill="#34d399" font-size="10.5">(Quartz Components 75W)</text>
+
+        <!-- DOCK: Plunger Switch -->
+        <rect x="32" y="210" width="175" height="66" rx="8" fill="#182338" stroke="#fbbf24"/>
+        <text x="119" y="233" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="700">Mechanical Plunger Switch</text>
+        <text x="119" y="250" text-anchor="middle" fill="#93a7cc" font-size="10.5">Pressed ONLY when robot</text>
+        <text x="119" y="264" text-anchor="middle" fill="#93a7cc" font-size="10.5">is fully seated in V-funnel</text>
+
+        <!-- DOCK: Relay -->
+        <rect x="32" y="320" width="175" height="72" rx="8" fill="#182338" stroke="#f87171"/>
+        <text x="119" y="344" text-anchor="middle" fill="#f87171" font-size="12" font-weight="700">12V 30A Safety Relay</text>
+        <text x="119" y="361" text-anchor="middle" fill="#93a7cc" font-size="10.5">Normally-Open (NO) contacts</text>
+        <text x="119" y="378" text-anchor="middle" fill="#34d399" font-size="10.5">Pads = 0.0V until clicked!</text>
+
+        <!-- DOCK: ArUco Note -->
+        <rect x="32" y="418" width="278" height="58" rx="8" fill="rgba(56,189,248,0.08)" stroke="#253452"/>
+        <text x="45" y="440" fill="#38bdf8" font-size="11.5" font-weight="700">ArUco Marker (100&times;100 mm) Above Dock</text>
+        <text x="45" y="458" fill="#93a7cc" font-size="11">Phone camera aligns omni base &rarr; V-funnel guides pads</text>
+
+        <!-- Dock Contacts -->
+        <rect x="278" y="95" width="44" height="34" rx="4" fill="#b45309" stroke="#fbbf24" stroke-width="2"/>
+        <text x="300" y="116" text-anchor="middle" fill="#fff" font-size="11" font-weight="800">+14.6V</text>
+        <rect x="278" y="150" width="44" height="34" rx="4" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+        <text x="300" y="171" text-anchor="middle" fill="#fff" font-size="11" font-weight="800">GND*</text>
+        <text x="275" y="200" fill="#93a7cc" font-size="9.5" text-anchor="middle">*GND touches 1st</text>
+
+        <!-- Dock Wiring -->
+        <path d="M207,85 L235,85 L235,342 L207,342" fill="none" stroke="#f87171" stroke-width="2.5"/>
+        <path d="M119,276 L119,320" fill="none" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrAmb)"/>
+        <path d="M207,366 L252,366 L252,112 L276,112" fill="none" stroke="#f87171" stroke-width="2.5" marker-end="url(#arrRed)"/>
+        <path d="M207,118 L244,118 L244,167 L276,167" fill="none" stroke="#94a3b8" stroke-width="2.5"/>
+
+        <!-- Contact Gap / Mating Interface -->
+        <line x1="324" y1="112" x2="366" y2="112" stroke="#f87171" stroke-width="2.5" stroke-dasharray="4 3"/>
+        <line x1="324" y1="167" x2="366" y2="167" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="4 3"/>
+
+        <!-- ROBOT: Rear Contacts -->
+        <rect x="368" y="95" width="38" height="34" rx="4" fill="#b45309" stroke="#fbbf24" stroke-width="2"/>
+        <text x="387" y="116" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800">IN+</text>
+        <rect x="368" y="150" width="38" height="34" rx="4" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+        <text x="387" y="171" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800">GND</text>
+
+        <!-- ROBOT: 10A Fuse + 20A Ideal Diode + ACS712 -->
+        <rect x="424" y="84" width="152" height="58" rx="8" fill="#182338" stroke="#34d399" stroke-width="1.8"/>
+        <text x="500" y="104" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="800">10A Fuse + 20A Ideal Diode</text>
+        <text x="500" y="120" text-anchor="middle" fill="#93a7cc" font-size="10.5">+ ACS712-20A Current Sensor</text>
+        <text x="500" y="134" text-anchor="middle" fill="#fbbf24" font-size="9.5">Blocks backflow &rarr; Robot pads = 0V!</text>
+
+        <line x1="406" y1="112" x2="422" y2="112" stroke="#f87171" stroke-width="2.5" marker-end="url(#arrRed)"/>
+
+        <!-- ROBOT: LiFePO4 Battery -->
+        <rect x="602" y="64" width="186" height="92" rx="10" fill="#142925" stroke="#34d399" stroke-width="2"/>
+        <text x="695" y="90" text-anchor="middle" fill="#34d399" font-size="13.5" font-weight="800">12.8V 12Ah LiFePO4</text>
+        <text x="695" y="109" text-anchor="middle" fill="#e6eefc" font-size="11.5">153.6 Wh &bull; Internal Smart BMS</text>
+        <text x="695" y="126" text-anchor="middle" fill="#93a7cc" font-size="10.5">Resting: 13.2V | Charging: 14.6V</text>
+        <text x="695" y="143" text-anchor="middle" fill="#fbbf24" font-size="10">Common-Port (Simultaneous Chg/Dischg)</text>
+
+        <line x1="576" y1="112" x2="600" y2="112" stroke="#f87171" stroke-width="2.5" marker-end="url(#arrRed)"/>
+        <path d="M406,167 L695,167 L695,156" fill="none" stroke="#94a3b8" stroke-width="2.5"/>
+
+        <!-- Main 30A Fuse & E-Stop -->
+        <rect x="814" y="72" width="136" height="76" rx="8" fill="#2b161b" stroke="#f87171" stroke-width="2"/>
+        <text x="882" y="96" text-anchor="middle" fill="#f87171" font-size="12" font-weight="800">30A Main Fuse</text>
+        <text x="882" y="114" text-anchor="middle" fill="#fca5a5" font-size="11.5" font-weight="700">+ Mushroom E-Stop</text>
+        <text x="882" y="132" text-anchor="middle" fill="#93a7cc" font-size="10">14 AWG Silicone Bus</text>
+
+        <line x1="788" y1="110" x2="812" y2="110" stroke="#f87171" stroke-width="3.5" marker-end="url(#arrRed)"/>
+
+        <!-- Power Bus Bar -->
+        <line x1="950" y1="110" x2="1138" y2="110" stroke="#f87171" stroke-width="4"/>
+        <text x="1044" y="100" text-anchor="middle" fill="#f87171" font-size="11" font-weight="800">MAIN 12.8V–14.6V POWER BUS (14 AWG)</text>
+
+        <!-- Load 1: 3x BTS7960 -->
+        <rect x="972" y="148" width="176" height="74" rx="8" fill="#182338" stroke="#38bdf8"/>
+        <text x="1060" y="170" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="700">3&times; BTS7960 Drivers</text>
+        <text x="1060" y="187" text-anchor="middle" fill="#e6eefc" font-size="11">3&times; JGB37-520 60 RPM</text>
+        <text x="1060" y="204" text-anchor="middle" fill="#fbbf24" font-size="10">Driver VCC = 3.3V ONLY!</text>
+        <line x1="1060" y1="110" x2="1060" y2="146" stroke="#f87171" stroke-width="2.5" marker-end="url(#arrRed)"/>
+
+        <!-- Load 2: MKS SERVO42C -->
+        <rect x="972" y="242" width="176" height="66" rx="8" fill="#182338" stroke="#818cf8"/>
+        <text x="1060" y="264" text-anchor="middle" fill="#a5b4fc" font-size="12" font-weight="700">MKS SERVO42C Z-Axis</text>
+        <text x="1060" y="281" text-anchor="middle" fill="#e6eefc" font-size="11">Rated 7–28V (14.6V OK)</text>
+        <text x="1060" y="297" text-anchor="middle" fill="#93a7cc" font-size="10">STEP/DIR/EN @ 3.3V logic</text>
+        <path d="M960,110 L960,275 L970,275" fill="none" stroke="#f87171" stroke-width="2.2" marker-end="url(#arrRed)"/>
+
+        <!-- Load 3: Arm Buck Converter -->
+        <rect x="742" y="220" width="194" height="86" rx="8" fill="#182338" stroke="#fbbf24" stroke-width="1.8"/>
+        <text x="839" y="242" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="800">Regulated Arm Buck (15–20A)</text>
+        <text x="839" y="260" text-anchor="middle" fill="#e6eefc" font-size="11">7.4V out (or 12.0V Reg)</text>
+        <text x="839" y="277" text-anchor="middle" fill="#93a7cc" font-size="10.5">&rarr; 2&times; SO-101 Arms (12 Servos)</text>
+        <text x="839" y="294" text-anchor="middle" fill="#f87171" font-size="10">Protects arms from 14.6V charge!</text>
+        <path d="M956,110 L956,204 L839,204 L839,218" fill="none" stroke="#f87171" stroke-width="2.2" marker-end="url(#arrRed)"/>
+
+        <!-- Load 4: 5V Buck -> ESP32-S3 -->
+        <rect x="530" y="220" width="182" height="86" rx="8" fill="#182338" stroke="#22d3ee"/>
+        <text x="621" y="242" text-anchor="middle" fill="#22d3ee" font-size="12" font-weight="700">12V &rarr; 5V 3A Buck</text>
+        <text x="621" y="259" text-anchor="middle" fill="#e6eefc" font-size="11">XL4015 / LM2596</text>
+        <text x="621" y="276" text-anchor="middle" fill="#93a7cc" font-size="10.5">&rarr; ESP32-S3 N16R8 (5V pin)</text>
+        <text x="621" y="293" text-anchor="middle" fill="#93a7cc" font-size="10.5">&rarr; Powered USB 3.0 Hub</text>
+        <path d="M839,204 L621,204 L621,218" fill="none" stroke="#f87171" stroke-width="2" marker-end="url(#arrRed)"/>
+
+        <!-- Laptop + USB Hub Data Plane -->
+        <rect x="380" y="346" width="320" height="128" rx="10" fill="#141e33" stroke="#818cf8" stroke-width="1.8"/>
+        <text x="540" y="370" text-anchor="middle" fill="#a5b4fc" font-size="13" font-weight="800">Onboard Linux Laptop (Lower Deck)</text>
+        <text x="540" y="388" text-anchor="middle" fill="#93a7cc" font-size="11">i5-8300H / GTX 1050 Ti &bull; Ubuntu + LeRobot + OpenCV</text>
+        <text x="540" y="408" text-anchor="middle" fill="#e6eefc" font-size="11">USB 3.0 Powered Hub Connects:</text>
+        <text x="540" y="425" text-anchor="middle" fill="#38bdf8" font-size="10.5">1) 2&times; SO-101 USB-to-TTL Boards (1 Mbps direct)</text>
+        <text x="540" y="441" text-anchor="middle" fill="#38bdf8" font-size="10.5">2) ESP32-S3 USB-C (Drive PID + Z-Axis + Telemetry)</text>
+        <text x="540" y="457" text-anchor="middle" fill="#38bdf8" font-size="10.5">3) Android Phone USB-C via Drag Chain (scrcpy /dev/video10)</text>
+
+        <!-- Optional 19V converter box -->
+        <rect x="742" y="346" width="194" height="62" rx="8" fill="rgba(251,191,36,0.06)" stroke="#fbbf24" stroke-dasharray="5 3"/>
+        <text x="839" y="368" text-anchor="middle" fill="#fbbf24" font-size="11.5" font-weight="700">Optional: 19V 10A Buck-Boost</text>
+        <text x="839" y="385" text-anchor="middle" fill="#93a7cc" font-size="10">Only if laptop battery is weak/dead</text>
+        <text x="839" y="399" text-anchor="middle" fill="#93a7cc" font-size="10">(Verify center Smart-ID pin first!)</text>
+        <line x1="742" y1="378" x2="702" y2="378" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrAmb)"/>
+
+        <!-- Star Ground Note -->
+        <rect x="742" y="422" width="406" height="52" rx="8" fill="rgba(148,163,184,0.08)" stroke="#475569"/>
+        <text x="756" y="443" fill="#e6eefc" font-size="11.5" font-weight="700">STAR GROUND RULE (Zero Logic Glitches):</text>
+        <text x="756" y="460" fill="#93a7cc" font-size="10.8">Run thick 14 AWG B&minus; straight from Battery &minus; to BTS7960 &amp; SERVO42C. Run 1 thin 20 AWG ref GND to ESP32-S3.</text>
+
+        <!-- Data Arrows -->
+        <line x1="621" y1="306" x2="621" y2="344" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrCyn)"/>
+      </svg>
+    </div>
+
+    <div class="diagram-box" style="margin-top:20px">
+      <h3 style="margin-bottom:6px;font-size:16px">Physical Wire-Management &amp; Rear Mid-Mast Drag-Chain Routing (Side + Top View)</h3>
+      <p style="font-size:12.8px;color:var(--text-muted);margin-bottom:12px">
+        Anchoring the fixed end of the <strong>650 mm open-style 15&times;20 mm Drag Chain</strong> at <strong>Rear Mid-Mast (Z = 680 mm, 270 mm crossbar)</strong> halves moving cable loop radius compared to a floor anchor &mdash; achieving just <strong>24.3% internal cable fill</strong> with zero tug on Battery, Buck, or Laptop ports across the full 180–1,050 mm Z-stroke.
+      </p>
+      <svg viewBox="0 0 1180 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ramu Physical Wire Management and Drag Chain Routing">
+        <defs>
+          <marker id="wArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+          </marker>
+          <marker id="wArrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+        </defs>
+
+        <!-- Zone Backgrounds -->
+        <rect x="16" y="18" width="540" height="392" rx="12" fill="#0d1629" stroke="#334155"/>
+        <text x="32" y="42" fill="#38bdf8" font-size="13" font-weight="700">A. SIDE ELEVATION &mdash; MID-MAST DRAG CHAIN &amp; VERTICAL TRUNKS</text>
+
+        <rect x="572" y="18" width="592" height="392" rx="12" fill="#0d1629" stroke="#334155"/>
+        <text x="588" y="42" fill="#22c55e" font-size="13" font-weight="700">B. DECK PLAN VIEW &mdash; CHASSIS TRUNKS &amp; CARRIAGE SPLITTER</text>
+
+        <!-- Side Elevation Structural Reference -->
+        <!-- Floor / Base 2020 -->
+        <rect x="46" y="344" width="470" height="14" rx="3" fill="#1e293b" stroke="#64748b"/>
+        <text x="54" y="374" fill="#93a7cc" font-size="10.5">Print-First Stacked 2020 Base (Z = 90–130 mm) &bull; Under-Rail P-Clips every 120 mm</text>
+
+        <!-- 4040 Mast + Sliding Brace Collar Anchor -->
+        <rect x="292" y="72" width="28" height="272" rx="3" fill="#1e293b" stroke="#94a3b8" stroke-width="1.5"/>
+        <text x="306" y="138" text-anchor="middle" fill="#cbd5e1" font-size="9.5" transform="rotate(-90 306 138)">4040 Mast (1.2 m)</text>
+        <rect x="244" y="198" width="48" height="16" rx="2" fill="#7c2d12" stroke="#fdba74"/>
+        <text x="236" y="228" text-anchor="end" fill="#cbd5e1" font-size="10" font-weight="700">Sliding Brace Collar Anchor</text>
+        <text x="236" y="241" text-anchor="end" fill="#93a7cc" font-size="9.5">Z = 580 mm (Printed PETG Collar)</text>
+
+        <!-- Battery + Buck + Laptop + Hub on Base -->
+        <rect x="64" y="294" width="84" height="46" rx="6" fill="#0f2523" stroke="#22c55e" stroke-width="1.5"/>
+        <text x="106" y="315" text-anchor="middle" fill="#e6eefc" font-size="10.5" font-weight="700">12.8V LiFePO4</text>
+        <text x="106" y="330" text-anchor="middle" fill="#86efac" font-size="9.5">Rear Battery Tray</text>
+
+        <rect x="158" y="298" width="52" height="42" rx="6" fill="#291b09" stroke="#f59e0b" stroke-width="1.5"/>
+        <text x="184" y="317" text-anchor="middle" fill="#fcd34d" font-size="10" font-weight="700">Arm Buck</text>
+        <text x="184" y="331" text-anchor="middle" fill="#fde68a" font-size="9">RearCorner R</text>
+
+        <rect x="220" y="298" width="60" height="42" rx="6" fill="#141e35" stroke="#60a5fa" stroke-width="1.5"/>
+        <text x="250" y="317" text-anchor="middle" fill="#bfdbfe" font-size="10" font-weight="700">Laptop</text>
+        <text x="250" y="331" text-anchor="middle" fill="#93c5fd" font-size="9">65&deg; Cradle</text>
+
+        <rect x="356" y="304" width="76" height="36" rx="6" fill="#172036" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="394" y="320" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="700">USB 3.0 Hub</text>
+        <text x="394" y="333" text-anchor="middle" fill="#93a7cc" font-size="9">Front Elec Deck</text>
+
+        <rect x="444" y="304" width="60" height="36" rx="6" fill="#24122b" stroke="#a855f7" stroke-width="1.5"/>
+        <text x="474" y="320" text-anchor="middle" fill="#e9d5ff" font-size="10" font-weight="700">ESP32 +</text>
+        <text x="474" y="333" text-anchor="middle" fill="#d8b4fe" font-size="9">BTS7960s</text>
+
+        <!-- Carriage at High & Low Reference -->
+        <rect x="336" y="96" width="176" height="58" rx="8" fill="#16213c" stroke="#38bdf8" stroke-width="1.8"/>
+        <text x="424" y="115" text-anchor="middle" fill="#e6eefc" font-size="11" font-weight="700">Z-Carriage (180–1,050 mm)</text>
+        <text x="424" y="130" text-anchor="middle" fill="#fbbf24" font-size="9.8">Wago 221-413 Arm Splitter</text>
+        <text x="424" y="144" text-anchor="middle" fill="#7dd3fc" font-size="9.5">2&times; SO-101 Arms + Phone Cam</text>
+
+        <!-- Stationary Rear-Mast Conduit -->
+        <path d="M 184 298 L 184 276 L 284 276 L 284 214" fill="none" stroke="#f59e0b" stroke-width="3" stroke-dasharray="5,3"/>
+        <path d="M 394 304 L 394 276 L 288 276 L 288 214" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
+        <text x="172" y="268" text-anchor="end" fill="#fbbf24" font-size="9.5">14 AWG Arm Trunk (rear slot)</text>
+        <text x="342" y="268" fill="#7dd3fc" font-size="9.5">3&times; 2.0 m 90&deg; USB-C</text>
+
+        <!-- Moving 650 mm Drag Chain Curve (Rear-Left Loop) -->
+        <path d="M 248 198 C 165 198, 165 128, 250 128 L 336 128" fill="none" stroke="#cbd5e1" stroke-width="10" stroke-linecap="round" opacity="0.28"/>
+        <path d="M 248 198 C 165 198, 165 128, 250 128 L 336 128" fill="none" stroke="#f59e0b" stroke-width="2.6" marker-end="url(#wArr)"/>
+        <path d="M 248 202 C 172 202, 172 134, 250 134 L 336 134" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#wArrBlue)"/>
+        <text x="108" y="114" text-anchor="middle" fill="#e6eefc" font-size="10.5" font-weight="700">650 mm Drag Chain</text>
+        <text x="108" y="128" text-anchor="middle" fill="#86efac" font-size="9.5">24.3% Fill (R = 55 mm)</text>
+        <text x="108" y="141" text-anchor="middle" fill="#93a7cc" font-size="9">14 AWG + 3&times; USB-C</text>
+
+        <!-- Top Limit + Stepper Run -->
+        <path d="M 474 304 L 474 282 L 314 282 L 314 166" fill="none" stroke="#a855f7" stroke-width="2" stroke-dasharray="4,3"/>
+        <text x="334" y="232" fill="#d8b4fe" font-size="9.5">SERVO42C + NC Limits (mast slot)</text>
+
+        <!-- Plan View Deck Layout -->
+        <rect x="594" y="72" width="546" height="312" rx="10" fill="#111b30" stroke="#475569"/>
+        <!-- 2020 Frame Hint -->
+        <rect x="650" y="100" width="440" height="256" rx="6" fill="none" stroke="#64748b" stroke-dasharray="6,4"/>
+        <text x="870" y="92" text-anchor="middle" fill="#93a7cc" font-size="10">&larr; REAR (Dock Side, X = &minus;220 mm) &nbsp;&bull;&nbsp; 2020 Subframe &nbsp;&bull;&nbsp; FRONT (+X = +220 mm) &rarr;</text>
+
+        <!-- Left Side = +Y (Top in plan diagram), Right Side = -Y (Bottom in plan diagram) -->
+        <text x="602" y="138" fill="#fca5a5" font-size="9.5" font-weight="700">+Y (L)</text>
+        <text x="602" y="324" fill="#fcd34d" font-size="9.5" font-weight="700">&minus;Y (R)</text>
+
+        <!-- Rear Nodes -->
+        <rect x="656" y="114" width="66" height="44" rx="5" fill="#2c0b16" stroke="#ef4444" stroke-width="1.5"/>
+        <text x="689" y="134" text-anchor="middle" fill="#fecaca" font-size="10" font-weight="700">E-Stop</text>
+        <text x="689" y="148" text-anchor="middle" fill="#fca5a5" font-size="9">Pedestal L</text>
+
+        <rect x="656" y="176" width="82" height="104" rx="6" fill="#0f2523" stroke="#22c55e" stroke-width="1.5"/>
+        <text x="697" y="220" text-anchor="middle" fill="#bbf7d0" font-size="10.5" font-weight="700">LiFePO4</text>
+        <text x="697" y="235" text-anchor="middle" fill="#86efac" font-size="9.5">+ 30A Fuse</text>
+        <text x="697" y="250" text-anchor="middle" fill="#86efac" font-size="9">+ Ideal Diode</text>
+
+        <rect x="656" y="298" width="76" height="44" rx="5" fill="#291b09" stroke="#f59e0b" stroke-width="1.5"/>
+        <text x="694" y="318" text-anchor="middle" fill="#fcd34d" font-size="10" font-weight="700">Arm Buck</text>
+        <text x="694" y="332" text-anchor="middle" fill="#fde68a" font-size="9">Outrigger R</text>
+
+        <!-- Center Laptop & Mast -->
+        <rect x="758" y="150" width="90" height="156" rx="6" fill="#141e35" stroke="#60a5fa" stroke-width="1.5"/>
+        <text x="803" y="224" text-anchor="middle" fill="#bfdbfe" font-size="10.5" font-weight="700">Onboard</text>
+        <text x="803" y="238" text-anchor="middle" fill="#93c5fd" font-size="10">Laptop</text>
+
+        <rect x="866" y="204" width="44" height="48" rx="4" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.8"/>
+        <text x="888" y="226" text-anchor="middle" fill="#f8fafc" font-size="10" font-weight="700">4040</text>
+        <text x="888" y="239" text-anchor="middle" fill="#cbd5e1" font-size="9">Mast</text>
+
+        <!-- Front Trays -->
+        <rect x="938" y="114" width="128" height="58" rx="6" fill="#24122b" stroke="#a855f7" stroke-width="1.5"/>
+        <text x="1002" y="139" text-anchor="middle" fill="#e9d5ff" font-size="10" font-weight="700">ESP32-S3 + 5V Buck</text>
+        <text x="1002" y="154" text-anchor="middle" fill="#d8b4fe" font-size="9">+ BTS7960 M1/M3</text>
+
+        <rect x="938" y="198" width="96" height="60" rx="6" fill="#172036" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="986" y="224" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="700">7-Port USB Hub</text>
+        <text x="986" y="239" text-anchor="middle" fill="#93a7cc" font-size="9">Front Center Tray</text>
+
+        <rect x="938" y="284" width="128" height="58" rx="6" fill="#1c1932" stroke="#818cf8" stroke-width="1.5"/>
+        <text x="1002" y="309" text-anchor="middle" fill="#c7d2fe" font-size="10" font-weight="700">Main Wago Bus</text>
+        <text x="1002" y="324" text-anchor="middle" fill="#a5b4fc" font-size="9">+ BTS7960 M2 + 12V Split</text>
+
+        <!-- Chassis Harness Plan Paths -->
+        <!-- Batt -> E-Stop -> Wago -->
+        <path d="M 697 176 L 697 158" fill="none" stroke="#ef4444" stroke-width="3"/>
+        <path d="M 722 136 L 748 136 L 748 358 L 986 358 L 986 342" fill="none" stroke="#ef4444" stroke-width="3"/>
+        <text x="860" y="372" text-anchor="middle" fill="#fca5a5" font-size="9.5">14 AWG Main Power Trunk (under deck, along Right Spine &minus;Y)</text>
+
+        <!-- Arm Buck -> Mast -> Drag Chain -->
+        <path d="M 732 320 L 880 320 L 880 252" fill="none" stroke="#f59e0b" stroke-width="3"/>
+        <!-- Laptop -> USB Hub -->
+        <path d="M 848 268 L 918 268 L 918 242 L 938 242" fill="none" stroke="#22c55e" stroke-width="2.5"/>
+        <!-- Hub -> ESP32 + Mast USB Trunk -->
+        <path d="M 986 198 L 986 172" fill="none" stroke="#38bdf8" stroke-width="2"/>
+        <path d="M 938 214 L 888 214 L 888 204" fill="none" stroke="#38bdf8" stroke-width="2.5"/>
+        <text x="866" y="114" text-anchor="middle" fill="#7dd3fc" font-size="9.5">Rear-Left Drag Chain Entry (+Y side) &bull; Avoids MGN12H Front Face!</text>
+      </svg>
+
+      <h3 style="margin:18px 0 8px;font-size:15.5px">Complete 17-Run Wire &amp; Cable Cut List (+20% Slack Included)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Wire / Cable Run</th><th>Route &amp; Conduit</th><th>Spec</th><th>Raw CAD</th><th>Cut Length (+20%)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono">W1</td><td>Battery + &rarr; 30A Fuse &rarr; Rear E-Stop</td><td>Battery tray to Rear-Left Pedestal</td><td class="mono">14 AWG Red</td><td class="mono">240 mm</td><td class="mono" style="color:var(--green)">0.30 m</td></tr>
+            <tr><td class="mono">W2</td><td>E-Stop Out &rarr; Main Wago Bus (Front-R)</td><td>Right Spine under-deck conduit</td><td class="mono">14 AWG Red</td><td class="mono">450 mm</td><td class="mono" style="color:var(--green)">0.55 m</td></tr>
+            <tr><td class="mono">W3</td><td>Battery &minus; &rarr; Main Wago &minus; Bus (Star GND)</td><td>Right Spine under-deck conduit</td><td class="mono">14 AWG Blk</td><td class="mono">540 mm</td><td class="mono" style="color:var(--green)">0.65 m</td></tr>
+            <tr><td class="mono">W4</td><td>Rear Dock Charge Pads &rarr; Fuse &rarr; Ideal Diode &rarr; ACS712 &rarr; Batt+</td><td>Rear frame to battery terminal</td><td class="mono">14 AWG R+B</td><td class="mono">360 mm</td><td class="mono" style="color:var(--green)">0.45 m pair</td></tr>
+            <tr><td class="mono">W5</td><td>Main Wago Bus &rarr; Arm Buck Converter Input (Rear-R)</td><td>Right Spine conduit</td><td class="mono">14 AWG R+B</td><td class="mono">380 mm</td><td class="mono" style="color:var(--green)">0.50 m pair</td></tr>
+            <tr style="background:rgba(245,158,11,0.08)"><td class="mono">W6</td><td><strong>Arm Buck Out &rarr; 4040 Mast &rarr; 650 mm Drag Chain &rarr; Carriage Wago</strong></td><td>Rear 4040 slot &rarr; Mid-Mast Z=680 &rarr; Carriage</td><td class="mono">14 AWG R+B</td><td class="mono">1,600 mm</td><td class="mono" style="color:var(--amber)"><strong>1.95 m pair</strong> (0.32V drop @ 10A)</td></tr>
+            <tr style="background:rgba(245,158,11,0.08)"><td class="mono">W7</td><td><strong>Carriage Wago &rarr; Left &amp; Right SO-101 Waveshare DC Jacks</strong></td><td>Behind Hub into Arm Wings (5.5&times;2.1 DC)</td><td class="mono">16 AWG R+B</td><td class="mono">334 mm ea</td><td class="mono" style="color:var(--amber)"><strong>2&times; 0.45 m pair</strong> (total 0.90 m)</td></tr>
+            <tr><td class="mono">W8</td><td>Main Wago Bus &rarr; MKS SERVO42C 12V Power + 5V Buck Input</td><td>Front-R tray across front mast bay</td><td class="mono">16 AWG R+B</td><td class="mono">420 mm</td><td class="mono" style="color:var(--green)">0.55 m pair</td></tr>
+            <tr><td class="mono">W9</td><td>Main Wago &rarr; 3&times; BTS7960 B+/B&minus; &rarr; JGB37-520 M1/M2/M3</td><td>Under 2020 deck slots</td><td class="mono">16 AWG R+B</td><td class="mono">250–380 mm</td><td class="mono" style="color:var(--green)">3&times; 0.45 m pairs (1.35 m)</td></tr>
+            <tr><td class="mono">W10</td><td>5V Buck &rarr; USB Hub 5V Barrel + ESP32-S3 5V + BTS7960 3.3V</td><td>Front-L &amp; Front-Center trays</td><td class="mono">22 AWG R+B</td><td class="mono">220 mm</td><td class="mono" style="color:var(--green)">0.30 m</td></tr>
+            <tr><td class="mono">W11</td><td>ESP32-S3 &rarr; 3&times; BTS7960 PWM + 3&times; Wheel Encoders (5V/GND/A/B)</td><td>Under-deck signal loom (away from motor leads!)</td><td class="mono">22 AWG</td><td class="mono">380 mm</td><td class="mono" style="color:var(--green)">3&times; 0.50 m looms</td></tr>
+            <tr><td class="mono">W12</td><td>ESP32-S3 &rarr; MKS SERVO42C STEP/DIR/EN + Top/Bot NC Limits</td><td>Side 4040 T-slot channel (stationary)</td><td class="mono">22 AWG STP</td><td class="mono">1,350 mm</td><td class="mono" style="color:var(--green)">1.65 m shielded pair</td></tr>
+            <tr style="background:rgba(56,189,248,0.08)"><td class="mono">W13</td><td><strong>Onboard Laptop USB-A/C &rarr; Front-Center Powered USB 3.0 Hub</strong></td><td>Beside 56&deg; cradle to hub uplink</td><td class="mono">USB 3.0 A/C</td><td class="mono">220 mm</td><td class="mono" style="color:var(--accent)"><strong>1&times; 0.30 m short lead</strong></td></tr>
+            <tr style="background:rgba(56,189,248,0.08)"><td class="mono">W14</td><td><strong>USB 3.0 Hub &rarr; Drag Chain &rarr; Left SO-101 Waveshare Board</strong></td><td>Mast slot &rarr; 650 mm Drag Chain &rarr; L Wing</td><td class="mono">90&deg; Flex USB-C</td><td class="mono">1,600 mm</td><td class="mono" style="color:var(--accent)"><strong>1&times; 2.00 m Cable</strong></td></tr>
+            <tr style="background:rgba(56,189,248,0.08)"><td class="mono">W15</td><td><strong>USB 3.0 Hub &rarr; Drag Chain &rarr; Right SO-101 Waveshare Board</strong></td><td>Mast slot &rarr; 650 mm Drag Chain &rarr; R Wing</td><td class="mono">90&deg; Flex USB-C</td><td class="mono">1,680 mm</td><td class="mono" style="color:var(--accent)"><strong>1&times; 2.00 m Cable</strong></td></tr>
+            <tr style="background:rgba(56,189,248,0.08)"><td class="mono">W16</td><td><strong>USB 3.0 Hub &rarr; Drag Chain &rarr; Phone Camera Cradle</strong></td><td>Mast slot &rarr; 650 mm Drag Chain &rarr; Phone</td><td class="mono">90&deg; Flex USB-C</td><td class="mono">1,540 mm</td><td class="mono" style="color:var(--accent)"><strong>1&times; 2.00 m Cable</strong></td></tr>
+            <tr><td class="mono">W17</td><td>USB 3.0 Hub &rarr; ESP32-S3 DevKitC-1 + 3&times; Wrist/Aux Ports</td><td>Short front-tray jumper</td><td class="mono">USB-C Data</td><td class="mono">180 mm</td><td class="mono" style="color:var(--green)">1&times; 0.25 m short lead</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="margin-top:12px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.35);border-radius:8px;padding:11px 14px;font-size:12.8px">
+        <strong style="color:var(--green)">Exact Spools &amp; Cables to Buy:</strong>
+        <strong>5 m Red + 5 m Black</strong> 14 AWG silicone wire &bull;
+        <strong>3 m Red + 3 m Black</strong> 16 AWG silicone wire &bull;
+        <strong>5 m</strong> 22 AWG hookup ribbon + <strong>2 m</strong> shielded twisted pair (endstops/STEP) &bull;
+        <strong>3&times; 2.0 m</strong> flexible 90&deg; USB-A to USB-C cables (Left SO-101, Right SO-101, Phone) + <strong>1&times; 0.3 m</strong> USB-C lead &bull;
+        <strong>1.0 m</strong> 15&times;20 mm open-style drag chain (cut to <strong>650 mm</strong> active length) + <strong>2&times;</strong> Wago 221-413 3-way lever nuts.
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: ESP32-S3 N16R8 CONFLICT-FREE PINOUT -->
+  <section id="pinout">
+    <div class="sec-head">
+      <h2><span class="sec-num">05</span> Conflict-Free ESP32-S3 N16R8 GPIO Pinout</h2>
+      <span class="sec-sub">Strictly avoids Octal PSRAM (35–37), Flash (26–32), Native USB (19–20), and Strapping pins (0, 3, 45, 46)</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Subsystem</th>
+              <th>Signal</th>
+              <th>ESP32-S3 Pin</th>
+              <th>Notes &amp; Electrical Rule</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Motor 1</strong> (Front-L)</td><td>RPWM / LPWM</td><td><span class="pin-chip">GPIO 4</span> <span class="pin-chip">GPIO 5</span></td><td>LEDC 20 kHz PWM (silent)</td></tr>
+            <tr><td><strong>Motor 1</strong> Encoder</td><td>Hall A / B</td><td><span class="pin-chip">GPIO 15</span> <span class="pin-chip">GPIO 16</span></td><td>Hardware PCNT Unit 0 (3.3V)</td></tr>
+            <tr><td><strong>Motor 2</strong> (Front-R)</td><td>RPWM / LPWM</td><td><span class="pin-chip">GPIO 6</span> <span class="pin-chip">GPIO 7</span></td><td>LEDC 20 kHz PWM (silent)</td></tr>
+            <tr><td><strong>Motor 2</strong> Encoder</td><td>Hall A / B</td><td><span class="pin-chip">GPIO 17</span> <span class="pin-chip">GPIO 18</span></td><td>Hardware PCNT Unit 1 (3.3V)</td></tr>
+            <tr><td><strong>Motor 3</strong> (Rear)</td><td>RPWM / LPWM</td><td><span class="pin-chip">GPIO 8</span> <span class="pin-chip">GPIO 9</span></td><td>LEDC 20 kHz PWM (silent)</td></tr>
+            <tr><td><strong>Motor 3</strong> Encoder</td><td>Hall A / B</td><td><span class="pin-chip">GPIO 10</span> <span class="pin-chip">GPIO 11</span></td><td>Hardware PCNT Unit 2 (3.3V)</td></tr>
+            <tr><td><strong>All 3 Drivers</strong></td><td>Shared R_EN/L_EN</td><td><span class="pin-chip">GPIO 12</span></td><td>Add external 10 k&Omega; pull-down to GND!</td></tr>
+            <tr><td><strong>Z-Axis Lift</strong></td><td>STEP / DIR / EN</td><td><span class="pin-chip">GPIO 13</span> <span class="pin-chip">14</span> <span class="pin-chip">21</span></td><td>MKS SERVO42C (3.3V logic safe)</td></tr>
+            <tr><td><strong>Z-Axis Homing</strong></td><td>Bottom / Top NC</td><td><span class="pin-chip">GPIO 38</span> <span class="pin-chip">GPIO 39</span></td><td>INPUT_PULLUP; wire Normally-Closed</td></tr>
+            <tr><td><strong>Power Telemetry</strong></td><td>V_BATT / I_CHG</td><td><span class="pin-chip">GPIO 1</span> <span class="pin-chip">GPIO 2</span></td><td>ADC1: 47k/10k divider + ACS712-20A</td></tr>
+            <tr><td><strong>I2C Sensor Bus</strong></td><td>SDA / SCL (TCA9548A)</td><td><span class="pin-chip">GPIO 40</span> <span class="pin-chip">GPIO 41</span></td><td>Ch0: IMU &bull; Ch1–4: 4&times; Perimeter VL53L0X &bull; Ch5–6: 2&times; Cliff VL53L0X</td></tr>
+            <tr><td><strong>Front Bumper</strong></td><td>3&times; KW11-3Z NC Loop</td><td><span class="pin-chip">GPIO 42</span></td><td>INPUT_PULLUP; wired Normally-Closed in series (&lt; 2 ms motor halt!)</td></tr>
+            <tr><td><strong>Glass Ultrasonic</strong></td><td>HC-SR04P TRIG / ECHO</td><td><span class="pin-chip">GPIO 47</span> <span class="pin-chip">GPIO 48</span></td><td>Must use 3.3V-safe <code>HC-SR04P</code> (or 1k/2k divider on ECHO)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-bottom:10px;font-size:16px">Mandatory Firmware &amp; Wiring Safety Rules</h3>
+        <ul style="padding-left:18px;color:var(--text-muted);display:grid;gap:9px;font-size:13.5px">
+          <li><strong>DO NOT USE:</strong> <span class="pin-chip pin-warn">GPIO 35, 36, 37</span> (Octal PSRAM on N16R8), <span class="pin-chip pin-warn">GPIO 19, 20</span> (Native USB), <span class="pin-chip pin-warn">GPIO 0, 3, 45, 46</span> (Strapping).</li>
+          <li><strong>BTS7960 Logic VCC:</strong> Connect each BTS7960's <code>VCC</code> pin strictly to ESP32-S3 <strong>3V3</strong> (NEVER 5V) so 3.3V PWM high levels register cleanly.</li>
+          <li><strong>No Boot-Twitch Pull-Down:</strong> Wire a <strong>10 k&Omega; resistor</strong> from <code>GPIO 12</code> (<code>DRIVE_EN</code>) to <code>GND</code> so wheels stay completely locked OFF during ESP32 flashing and reboot.</li>
+          <li><strong>300 ms Serial Watchdog:</strong> If the Linux laptop stops sending heartbeat packets over USB for 300 ms, ESP32 immediately sets all PWM = 0 and pulls <code>DRIVE_EN</code> LOW.</li>
+          <li><strong>Safe Drive Height Interlock:</strong> In Python/ESP32, enforce speed cap (&le; 0.10 m/s) whenever Z-height &gt; 400 mm, and auto-lower arms to 300 mm before cross-room driving.</li>
+          <li><strong>Linux Persistent Ports:</strong> Always open ESP32 and SO-101 USB-to-TTL boards via <code>/dev/serial/by-id/...</code> (never <code>/dev/ttyUSB0</code>) so reboots never swap left/right arms.</li>
+          <li><strong>IG45 Upgrade Note:</strong> If you select IG45 motors, their Hall encoders run at <strong>5V</strong> &mdash; place a 4-ch bidirectional logic level shifter (or 10k/20k resistor divider) on Enc A/B before ESP32 GPIOs.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 6: EXACT CUT LIST, 3D PRINTS & TOOLS -->
+  <section id="cuts">
+    <div class="sec-head">
+      <h2><span class="sec-num">06</span> Print-First 6-Cut Stud List, 3D-Printed Parts &amp; Alignment Matrix</h2>
+      <span class="sec-sub">Only 8 straight aluminium studs (6 forgiving rough cuts) &mdash; the 3D printer handles 100% of alignment!</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin-bottom:10px;font-size:16px">Minimal Aluminium Stud Cut List (ZERO Butt-Joints!)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Stud (Keep Metal!)</th><th>Stock</th><th>Cut Lengths</th><th>Error Forgiveness / Why Metal?</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>4040 Vertical Mast</strong></td>
+                <td class="mono">1&times; 1,200 mm (or 1,500 mm)</td>
+                <td class="mono" style="color:var(--green)">1&times; 1,200 mm (0–1 cut)</td>
+                <td><strong>&plusmn;5 mm ok!</strong> Primary lift spine (0.07 mm twist). No 270 mm crossbar needed!</td>
+              </tr>
+              <tr>
+                <td><strong>2020 Bottom Rails (Layer 1)</strong></td>
+                <td class="mono">1&times; 1,000 mm</td>
+                <td class="mono" style="color:var(--green)">2&times; 440 mm (2 cuts)</td>
+                <td><strong>&plusmn;10 mm ok!</strong> Open ends. Kills 16 kg chassis creep (0.12 mm vs 13 mm plastic sag!).</td>
+              </tr>
+              <tr>
+                <td><strong>2020 Stacked Crossbars (Layer 2)</strong></td>
+                <td class="mono">1&times; 1,000 mm</td>
+                <td class="mono" style="color:var(--green)">3&times; 320 mm (2 cuts)</td>
+                <td><strong>&plusmn;10 mm ok!</strong> Literally cut bar in thirds. Stacks over rails in PETG saddles.</td>
+              </tr>
+              <tr>
+                <td><strong>2020 Splayed Rear Braces</strong></td>
+                <td class="mono">1&times; 1,000 mm</td>
+                <td class="mono" style="color:var(--green)">2&times; ~495 mm (1 cut!)</td>
+                <td><strong>&plusmn;15 mm ok!</strong> Cut ONE 1 m bar right in half! Sliding Collar auto-matches length.</td>
+              </tr>
+              <tr>
+                <td><strong>MGN12H Rail &amp; T8 Screw</strong></td>
+                <td class="mono">1,000 mm</td>
+                <td class="mono" style="color:var(--accent)">NO CUT!</td>
+                <td>Bolts directly to 4040 front face; zero fabrication.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:12px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.35);border-radius:8px;padding:10px 12px;font-size:12.5px">
+          <strong style="color:var(--green)">What We Replaced With 3D Prints (No Cutting / No Metal L-Brackets!):</strong>
+          Eliminated <code>2&times; Rear Spines</code>, <code>2&times; Front Spines</code>, <code>FrontEnd 229</code>, <code>RearMotor 229</code>, <code>270 mm 4040 Crossbar</code>, <code>2&times; Lateral Braces</code>, and <strong>~20 metal 2020 L-brackets</strong> &mdash; replacing them with self-aligning PETG locating saddles, combined corner/E-Stop/Buck carriers, and a unified front deck!
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-bottom:10px;font-size:16px">16 Unique 3D-Printed Parts (ALL &le; 220&times;220 mm Bed!)</h3>
+        <ul style="padding-left:18px;color:var(--text-muted);display:grid;gap:7px;font-size:13.1px;margin-bottom:14px">
+          <li><strong>Print in PETG (2 kg spool &mdash; 4 walls, 40% gyroid, T<sub>g</sub> &approx; 80&deg;C):</strong>
+            <strong>Mast Base Saddle</strong> (<code>80&times;200 mm</code> &mdash; sets 90.0&deg; frame square!),
+            <strong>Open-Front U-Saddle Brace Collar + Drag Anchor</strong> (<code>65&times;90 mm</code> &mdash; clears MGN12H rail + absorbs &plusmn;15 mm brace error!),
+            <strong>Front Motor Pods M1/M2</strong> (<code>84&times;87 mm</code>, mirrored) + <strong>Rear Pod M3</strong> (<code>86&times;160 mm</code>),
+            <strong>Rear Corner + Brace Foot + E-Stop (L) &amp; Buck (R)</strong> (<code>82&times;115 mm</code> ea),
+            <strong>Front Anti-Tip Bridge</strong> (<code>48&times;200 mm</code>),
+            <strong>Battery + 2 kg Ballast Tray</strong> (<code>102&times;200 mm</code>),
+            <strong>Open-Width Inboard 65&deg; Laptop Cradle Rails</strong> (<code>122&times;200 mm</code> &mdash; fits ASUS TUF FX504 <code>384&times;262 mm</code> &amp; FX505 <code>360&times;262 mm</code> with 100% open side ports &amp; upward GPU exhaust!),
+            <strong>Inverted NEMA 17 Saddle</strong> (<code>54&times;91 mm</code>) + <strong>2&times; KFL08 Saddles</strong> (<code>54&times;87 mm</code>),
+            <strong>3-Piece Bolted Z-Carriage</strong> (Center Hub <code>136&times;138 mm</code> + Left/Right SO-101 Wings <code>140&times;144 mm</code>).</li>
+          <li><strong>Print in PLA (3 walls, 20% gyroid):</strong> <strong>Unified Front Electronics Deck</strong> (<code>107&times;200 mm</code> &mdash; holds ESP32, 3&times; BTS7960, 5V Buck &amp; USB Hub!), <strong>Center Floor Tile</strong> (<code>125&times;200 mm</code>), <strong>Universal 2-Piece Phone Clamp</strong> (<code>PLA_Phone_Clamp_Base</code> <code>92&times;96 mm</code> + sliding <code>PLA_Phone_Clamp_Jaw</code> &mdash; fits OnePlus Nord <code>73.3 mm</code> &amp; any <code>64–88 mm</code> Android phone w/ case via 1&times; M4 thumbscrew!), Dock V-Funnel &amp; ArUco Plate.</li>
+          <li><strong>Print in TPU 95A (2 walls, 15% gyroid):</strong> SO-101 Soft Gripper Finger Pads &amp; Phone anti-slip liner.</li>
+          <li><strong>Canonical Build123d CAD &amp; STLs (Zero Fusion 360 Required!):</strong> Parametric <code>cad/ramu_build123d.py</code> &rarr; OpenCASCADE-verified <code>cad/ramu_structure.step</code> (31/31 valid solids, 0 overlaps, 0 floating parts), <code>cad/ramu_full_assembly.step</code> (with real dual SO-101 arms + 3D wire harness), and 16 print-ready STLs in <code>cad/stl/</code>.</li>
+        </ul>
+        <div style="background:rgba(56,189,248,0.08);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12.6px">
+          <strong style="color:var(--accent)">Essential Tools:</strong> Metric hex keys (1.5–6 mm), Digital Multimeter, Soldering iron + XT60, Wire stripper/crimper, Ordinary hacksaw w/ bi-metal blade (only 6 rough cuts!), 3.2/4.4/5.4 mm cleanup bits, Zip ties.
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h3 style="margin-bottom:8px;font-size:16px">Verified 42-Hole Alignment Matrix (Print-First Stacked 2020 Frame &mdash; 0.00 mm Error)</h3>
+      <p style="font-size:12.8px;color:var(--text-muted);margin-bottom:10px">
+        Verified programmatically across all 5 stacked base aluminium bars (<code>Rail_L/R</code> @ Y = &plusmn;90, <code>XBar_Rear/MastBack/MastFront</code> @ X = &minus;215, +34.5, +95.5), 4040 mast faces, and real <code>SO101_Assembly.step</code> holes:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Printed Locating Block</th><th>Fasteners</th><th>Aligned 2020 / 4040 Coordinates (mm)</th><th>Self-Aligning Advantage</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>PETG_Mast_BaseSaddle</strong></td><td class="mono">6&times; M5 + 4&times; M6</td><td class="mono">X = 34.5/95.5 (Y=&plusmn;55) + Rail Y = &plusmn;90 (X=65)</td><td>Locks 4040 mast + both crossbars + both rails dead 90.0&deg; square!</td></tr>
+            <tr><td><strong>PETG_MotorPod_M1 / M2</strong></td><td class="mono">6&times; M5 + 3&times; M3 ea</td><td class="mono">X = 34.5/95.5 (Y=&plusmn;118,&plusmn;150) + Rail side Z=100</td><td>Locks crossbars to rails AND holds JGB37-520 at exact &plusmn;60&deg;</td></tr>
+            <tr><td><strong>PETG_MotorPod_M3_Rear</strong></td><td class="mono">4&times; M5 + 3&times; M3</td><td class="mono">X = &minus;215 (Y=&plusmn;45) + Rail inner sides Z=100</td><td>Zero cantilever flex; clears Battery Tray above cleanly</td></tr>
+            <tr><td><strong>PETG_RearCorner_L (E-Stop) &amp; R (Buck)</strong></td><td class="mono">4&times; M5 ea + M5 brace pin</td><td class="mono">X = &minus;215 (Y=&plusmn;125,&plusmn;150) + Rail outer Z=100</td><td>Locks RearXBar to Rails + Brace Foot Clevis + E-Stop/Buck carrier in 1 print!</td></tr>
+            <tr><td><strong>PETG_Mast_BraceCollar_Drag</strong></td><td class="mono">4&times; M6 + 2&times; M5 pins</td><td class="mono">Slides on 4040 around Z = 550–610 mm</td><td>Slides freely to match your rough-cut ~495 mm braces + anchors Drag Chain!</td></tr>
+            <tr><td><strong>PETG_Battery_Ballast_Tray</strong></td><td class="mono">4&times; M5&times;12 + T-nuts</td><td class="mono">Rail top Y = &plusmn;90 (X = &minus;190, &minus;115)</td><td>Sits low at Z = 110.2 mm; clears M3 motor by 35 mm &amp; braces by 120 mm</td></tr>
+            <tr><td><strong>PETG_Laptop_Cradle_Rail_L/R (65&deg; Open-Width)</strong></td><td class="mono">2&times; M5&times;12 ea</td><td class="mono">Inboard on Rail_L/R Y = &plusmn;90 (X = &minus;85, +10)</td><td>Fits ASUS TUF FX504 (384&times;262) &amp; FX505 (360&times;262) &mdash; open side ports &amp; rear GPU vents!</td></tr>
+            <tr><td><strong>PETG_Front_AntiTip_Bridge &amp; PLA_Front_Deck</strong></td><td class="mono">4&times; M5 ea</td><td class="mono">Rail underside/top Y = &plusmn;90 (X = 120..205)</td><td>Replaces old FrontEnd 2020 bar + combines ESP32, BTS7960s &amp; USB Hub!</td></tr>
+            <tr><td><strong>Z-Axis Saddles &amp; 3-Piece SO-101 Carriage</strong></td><td class="mono">M6 / M5 / M4 / M3</td><td class="mono">Inverted NEMA17 + KFL08 + exact Base_SO101 M5</td><td>Zero wrench clash; matches official <code>SO101_Assembly.step</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 7: STAGE-1 AUTONOMOUS BASE + STAGE-2 EXTENSION GUIDE -->
+  <section id="assembly">
+    <div class="sec-head">
+      <h2><span class="sec-num">07</span> Two-Stage Build &amp; Autonomy Roadmap (Stage 1 Base First &rarr; Stage 2 Arms)</h2>
+      <span class="sec-sub">Prove home localization, Nav2 path planning &amp; low-battery auto-docking first &mdash; then drop on the mast &amp; SO-101 arms with ZERO wasted parts!</span>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;border-color:rgba(56,189,248,0.4)">
+      <h3 style="margin-bottom:8px;font-size:16px;color:var(--accent)">Stage-1 Autonomy Stack: Home Localization, Point-to-Point Nav2 &amp; Low-Battery Auto-Dock</h3>
+      <div class="grid-2" style="gap:12px">
+        <div style="font-size:13px;color:var(--text-muted)">
+          <p style="margin-bottom:6px"><strong style="color:var(--text)">1. Drift-Free Omni Odometry (50 Hz):</strong> ESP32-S3 reads 3&times; PCNT wheel encoders + I2C IMU (<code>GPIO 40/41</code>). ROS 2 <code>robot_localization</code> (EKF) fuses wheel velocity + IMU gyro so strafing and 360&deg; spins stay accurate on smooth tiles.</p>
+          <p style="margin-bottom:6px"><strong style="color:var(--text)">2. Camera Localization + 360&deg; Base Safety Ring:</strong> Forward Android phone camera (<code>PETG_Stage1_Camera_Post</code>) runs <strong>RTAB-Map / ORB-SLAM3</strong> + <strong>Depth-Anything-V2-Small</strong> (GTX 1050 Ti). Directly under the camera's blind zone, <strong>4&times; Perimeter VL53L0X</strong> (+30&deg;, &minus;30&deg;, &plusmn;90&deg;) + <strong>1&times; Front HC-SR04P</strong> (glass doors!) feed ROS 2 <code>Nav2 RangeSensorLayer</code>, while <strong>2&times; Downward Cliff VL53L0X</strong> &amp; <strong>3&times; NC Bumper Switches</strong> trigger a &lt; 2 ms ESP32 hardware E-brake!</p>
+        </div>
+        <div style="font-size:13px;color:var(--text-muted)">
+          <p style="margin-bottom:6px"><strong style="color:var(--text)">3. Pinpoint Path Planning (ROS 2 Nav2):</strong> Click any destination on your home map in RViz2 &rarr; <strong>Nav2 SmacPlanner + holonomic MPPI controller</strong> plans smooth obstacle-free paths using full 3-wheel omni motion through tight doorways.</p>
+          <p style="margin-bottom:6px"><strong style="color:var(--text)">4. Low-Battery Auto-Docking (Zero Blind Spot):</strong> When LiFePO4 drops below <strong>12.4 V (~20% SoC)</strong>, Nav2 drives to <code>dock_approach</code> (1 m in front of dock). The dedicated <strong>Rear 720p USB Webcam</strong> (<code>PETG_Rear_DockCam_Mount</code>) tracks the 100 mm ArUco tag live while creeping backward at 0.04 m/s until <code>ACS712-20A</code> confirms &gt; 1.5 A charge current!</p>
+        </div>
+      </div>
+      <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.3);font-size:12.5px">
+        <strong style="color:var(--green)">Zero-Waste Stage-1 &rarr; Stage-2 Upgrade:</strong>
+        Stage 1 needs only <strong>4 rough cuts</strong> (<code>2&times; 440 mm</code> + <code>3&times; 320 mm</code> from <code>2&times; 1 m 2020</code>) and <strong>16 STLs in <code>cad/stl_stage1/</code></strong> (incl. <code>PETG_Front_Sensor_Bay</code>, <code>PLA_Front_Bumper_Bar</code>, <code>PETG_Side_ToF_Pod_L</code>; full model in <code>cad/ramu_stage1_full.step</code>). When ready for Stage 2, unbolt <code>PETG_Stage1_Camera_Post</code> (4 bolts), drop the 1.2 m <code>4040</code> mast into the <em>exact same</em> <code>PETG_Mast_BaseSaddle</code>, move the <em>exact same</em> <code>PLA_Phone_Camera_Cradle</code> onto the Z-carriage, and keep the entire base safety sensor ring permanently!
+      </div>
+    </div>
+
+    <div class="phase-list">
+      <div class="phase-card">
+        <div class="phase-num">P0</div>
+        <div>
+          <h3>6 Rough Extrusion Cuts &amp; 3D Print Prep (Zero Precision Miter Cuts!)</h3>
+          <ul>
+            <li><strong>4040 Mast (1&times; 1.2 m or 1.5 m stock):</strong> Cut to <strong>1,200 mm</strong> (0–1 straight cut; &plusmn;5 mm does not affect anything!).</li>
+            <li><strong>2020 Bar #1 (1,000 mm):</strong> Cut <strong>2&times; 440 mm</strong> (Bottom Longitudinal Rails &mdash; &plusmn;10 mm ok!).</li>
+            <li><strong>2020 Bar #2 (1,000 mm):</strong> Cut in thirds &rarr; <strong>3&times; 320 mm</strong> (Top Stacked Crossbars &mdash; &plusmn;10 mm ok!).</li>
+            <li><strong>2020 Bar #3 (1,000 mm):</strong> Cut straight in half &rarr; <strong>2&times; ~495 mm</strong> (Splayed Rear Braces &mdash; &plusmn;15 mm ok!).</li>
+            <li><strong>3D Print (from <code>cad/stl/</code>):</strong> Slice PETG structural saddles/pods/carriage (4 walls, 40% gyroid), PLA Front Deck/Floor Tile/Phone Cradle (3 walls, 20% gyroid), and TPU gripper pads. Run 3.2 / 4.4 / 5.4 mm bits through holes by hand.</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> 8 aluminium bars deburred; all 15 unique printed parts test-fit smoothly onto 2020/4040 profiles.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P1</div>
+        <div>
+          <h3>Log-Cabin Stacked 2020 Base &amp; Self-Aligning Motor Pods (NO L-Brackets!)</h3>
+          <ul>
+            <li>Lay the <code>2&times; 440 mm</code> Bottom Rails flat on a table, drop <code>PETG_Mast_BaseSaddle</code> onto the middle, and lay <code>MastBack_320</code>, <code>MastFront_320</code>, and <code>RearXBar_320</code> across the top &mdash; the printed pockets automatically square the entire frame to 90.0&deg;!</li>
+            <li>Bolt <code>PETG_Front_AntiTip_Bridge</code> (with 4 mm-gap ball caster) and <code>PLA_Center_Floor_Tile</code> underneath the two bottom rails (4&times; M5 each).</li>
+            <li>Bolt <code>PETG_RearCorner_EStop_L</code> &amp; <code>PETG_RearCorner_Buck_R</code> onto the rear rail/crossbar intersections (locks RearXBar square + creates brace clevises &amp; E-Stop/Buck shelves!).</li>
+            <li>Mount 3&times; JGB37-520 60 RPM motors into <code>M1</code>, <code>M2</code>, <code>M3</code> PETG pods (<code>3&times; M3&times;8</code>), lock EasyMech 6 mm hubs (blue Loctite on D-flat!) + 100 mm omni wheels, and bolt the 3 pods straight onto the stacked crossbars &amp; rail sides.</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Base rolls flat with zero twist and zero metal L-brackets; all 3 omni wheels spin freely with 12–62 mm clearance.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P2</div>
+        <div>
+          <h3>4040 Mast, Sliding Brace Collar, Inverted NEMA 17 &amp; Z-Lead-Screw</h3>
+          <ul>
+            <li>Drop the 1,200 mm 4040 mast straight into <code>PETG_Mast_BaseSaddle</code> down to <code>Z = 90 mm</code>; tighten 4&times; M6 mast bolts + 6&times; M5 saddle bolts.</li>
+            <li>Attach <code>PETG_Mast_BraceCollar_Drag</code> (open-front U-saddle — mounts straight from the back of the 4040 without touching the MGN12H rail!), pin both rough-cut <code>~495 mm</code> splayed rear braces into the RearCorner &amp; Collar clevises around <code>Z = 580 mm</code> so the mast stands dead plumb, and lock 6&times; M6 T-nuts!</li>
+            <li>Slide the <strong>2nd MGN12H block</strong> onto the 1,000 mm rail (use plastic keeper!) and bolt rail to 4040 front face with 40-series M3 T-nuts every 50 mm.</li>
+            <li>Bolt <strong>Inverted NEMA 17 Saddle</strong> (4&times; M6), drop 4&times; M3&times;10 straight down into MKS SERVO42C, install <strong>Bottom &amp; Top KFL08 Straddle Saddles</strong>, jaw coupler, T8 4-start screw, anti-backlash nut, and NC limit switches.</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Mast stands dead plumb with zero wobble; hand-turning T8 screw moves both MGN12H blocks smoothly across 180–1,050 mm.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P3</div>
+        <div>
+          <h3>3-Piece Bolted Carriage, Dual SO-101 Arms &amp; Phone Cradle</h3>
+          <ul>
+            <li>Bolt <code>PETG_Carriage_CenterHub</code> onto both MGN12H blocks (8&times; M3&times;10) and mount the T8 anti-backlash brass nut (4&times; M3&times;12).</li>
+            <li>Slide Left &amp; Right Arm Wing <strong>6 mm lap-joint tongues</strong> onto CenterHub and lock with <strong>2&times; M5&times;16 + Nyloc per side</strong>.</li>
+            <li>Bolt <code>PLA_Phone_Camera_Cradle</code> to CenterHub's top pocket (2&times; M4&times;14 + Nyloc) with TPU liner.</li>
+            <li>Bolt both real <strong>SO-101 arms</strong> onto the wings at <code>Y = &plusmn;130 mm</code> (4&times; M5&times;16 + Nyloc each matching <code>Base_SO101</code>) and slip on TPU gripper finger pads.</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Both SO-101 arms sit dead level 260 mm apart; full Z-travel clears braces and bottom NEMA 17 cleanly.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P4</div>
+        <div>
+          <h3>Battery, 65&deg; Laptop Cradle &amp; Unified Front Electronics Deck</h3>
+          <ul>
+            <li>Bolt <code>PETG_Battery_Ballast_Tray</code> atop <code>Rail_L/R</code> (4&times; M5) with 2&times; 1 kg steel ballast plates underneath the 12.8V 12Ah LiFePO4 battery.</li>
+            <li>Bolt the twin <strong>65&deg; Laptop Cradle Rails</strong> onto <code>Rail_L/R</code> + <code>MastBack_320</code> (3&times; M5 each) and seat the onboard Linux laptop (14 mm clear of mast, 185 mm below braces!).</li>
+            <li>Bolt the single unified <code>PLA_Front_Electronics_Deck</code> atop the front rail tips (4&times; M5) and mount 3&times; BTS7960, ESP32-S3, 5V Buck, Main Wago Bus, and the 7-Port Powered USB 3.0 Hub. Mount E-Stop &amp; Arm Buck on <code>RearCorner_L/R</code>.</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Every power board, hub, battery, and laptop sits rigidly bolted with open airflow and wrench access.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P5</div>
+        <div>
+          <h3>17-Run Wire Harness &amp; 650 mm Drag Chain Routing</h3>
+          <ul>
+            <li>Cut open-style <code>15&times;20 mm</code> drag chain to <strong>650 mm</strong>. Bolt fixed end straight to <code>PETG_Mast_BraceCollar_Drag</code>'s rear-left ear (<code>Z = 580 mm</code>) and moving end to CenterHub's rear-left Entry Arm.</li>
+            <li>Lay <code>W6</code> (<code>1.95 m</code> 14 AWG pair) + <code>W14–W16</code> (<code>3&times; 2.0 m</code> flexible 90&deg; USB-C cables) inside the drag chain (<strong>24.3% fill</strong>); branch <code>2&times; 0.45 m</code> 16 AWG DC pigtails from the Carriage Wago 221-413 splitter into L/R Waveshare boards.</li>
+            <li>Tuck SERVO42C + NC Limit wires in the 4040 side slot; clip motor/encoder harnesses neatly under the bottom rails (Star Ground rule!).</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Full manual Z-stroke (180–1,050 mm) shows zero cable tug, zero pinch, and smooth drag-chain bend radius.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P6</div>
+        <div>
+          <h3>Multimeter Smoke Test, ESP32-S3 Flash &amp; Dual-Arm Validation</h3>
+          <ul>
+            <li><strong>Multimeter Check BEFORE Plugging Loads:</strong> Verify zero shorts, dial bucks to <strong>5.00 V &plusmn; 0.05 V</strong> and <strong>7.40 V (or 12.00 V)</strong>, verify E-Stop kills bus instantly, and verify <strong>0.00 V</strong> on rear dock charge pads.</li>
+            <li>Place robot on blocks (wheels off floor), flash ESP32-S3 (20 kHz PWM, PCNT encoders, 300 ms watchdog, Z cap 400 RPM), and verify omni wheel polarities &amp; Z homing.</li>
+            <li>Connect laptop &rarr; 7-Port USB Hub (<code>0.3 m</code> lead), bind <code>/dev/serial/by-id/...</code>, start <code>scrcpy + v4l2loopback</code>, and jog all 12 SO-101 joints via LeRobot SDK.</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Omni drive, Z-homing, dual SO-101 arms, and 720p phone camera operate simultaneously with zero brownouts.</div>
+        </div>
+      </div>
+
+      <div class="phase-card">
+        <div class="phase-num">P7</div>
+        <div>
+          <h3>Zero-Volt Dock Calibration &amp; Kitchen Counter Fetch Mission</h3>
+          <ul>
+            <li>Mount wall dock V-funnel + spring copper pads (GND 8 mm proud of +14.6V) + plunger microswitch + 12V 30A relay + 100&times;100 mm ArUco marker; confirm <strong>0.00 V</strong> open and ~4.5–5.0 A docked.</li>
+            <li>Verify OpenCV ArUco docking loop from 1.5 m until ACS712 reads &gt; 1.0 A.</li>
+            <li>Commission kitchen fetch using <strong>"Drive Low (Z = 300 mm), Lift When Parked (Z = 980 mm)"</strong>: record LeRobot demos, retract payload close to mast, lower to 350 mm, and hand over cleanly!</li>
+          </ul>
+          <div class="phase-gate"><strong>Pass Gate:</strong> Reliable kitchen counter fetch &amp; handover plus autonomous zero-volt return-to-dock with zero wobble!</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 8: PRE-ORDER VERIFICATION CHECKLIST -->
+  <section id="checklist">
+    <div class="sec-head">
+      <h2><span class="sec-num">08</span> Pre-Order Verification Checklist (Do Before Clicking Buy!)</h2>
+      <span class="sec-sub">Saved automatically in browser storage &bull; Prevents every common wrong-part return</span>
+    </div>
+
+    <div class="card" style="padding:6px 14px" id="checklistContainer"></div>
+  </section>
+
+</div>
+
+<script>
+// ==================== 1. HOTSPOT DATA ====================
+const HOTSPOTS = {
+  arms: {
+    title: "Dual SO-101 Arms + Dual MGN12H Carriage",
+    desc: "Mounted 260 mm apart on a 4-wall rigid carriage spanning TWO MGN12H blocks (90 mm apart). Each arm reaches ~450 mm and lifts 600g–1kg. Fitted with TPU 95A soft gripper pads and current torque limits.",
+    spec: "Power: 7.4V/12V Regulated Buck (NEVER direct 14.6V)"
+  },
+  phone: {
+    title: "Android Phone Head Camera (USB-C Wired)",
+    desc: "Centered between shoulders on the moving Z-carriage (tilted 20° down) so view travels with grippers. Single 2 m USB-C data cable runs down drag chain to laptop via scrcpy + v4l2loopback (<100 ms lag, no heavy power bank!).",
+    spec: "Stream: 1280×720 @ 30fps -> /dev/video10"
+  },
+  mast: {
+    title: "1.2 m 4040 Mast + 1000 mm Rail & T8 4-Start Screw",
+    desc: "Heavy-duty 4040 extrusion cut from 1.5 m stock, braced by two 45° rear struts. Uses 40-series M3 T-nuts for the 1000 mm MGN12H rail. T8 8 mm-lead screw capped at ≤400 RPM (53 mm/s) to prevent whip.",
+    spec: "Travel: 180 mm -> 1,050 mm shoulder height"
+  },
+  stepper: {
+    title: "MKS SERVO42C Closed-Loop NEMA 17 + Jaw Coupler",
+    desc: "Mounted at the BOTTOM of the mast for low CG. 14-bit magnetic encoder + FOC gives zero missed steps. Uses a 5→8 mm Jaw coupler + bottom KFL08 bearing + 8 mm collar so bearing absorbs axial weight.",
+    spec: "Power: Direct 12.8–14.6V Bus | Control: STEP/DIR/EN (3.3V)"
+  },
+  laptop: {
+    title: "Onboard Linux Laptop (i5-8300H + GTX 1050 Ti)",
+    desc: "Rests in a ventilated 35° angled cradle at rear-center of lower deck—keeps CG low, eliminates Wi-Fi arm/camera latency, and runs LeRobot + OpenCV natively through a 7-port powered USB 3.0 hub.",
+    spec: "Weight: ~2.4 kg (Acts as stabilizing ballast!)"
+  },
+  battery: {
+    title: "12.8V 12Ah LiFePO4 Battery (153.6 Wh, Smart BMS)",
+    desc: "Mounted flat at rear of base deck as counterweight. Safe chemistry for unattended auto-charging (no LiPo fire risk). Verify true 153.6 Wh (not PbEq) and Common-Port simultaneous charge/discharge BMS.",
+    spec: "Protected by 30A Main Fuse + Mushroom E-Stop"
+  },
+  base: {
+    title: "500 mm Ø Base + 3× 100 mm Omni + JGB37-520 60 RPM",
+    desc: "12 mm marine plywood deck with wheels at -60°, +60°, 180° (R=215 mm) driven by 3× BTS7960 drivers (20 kHz silent PWM). Includes front anti-tip ball caster (4 mm clearance) so braking can never tip the mast.",
+    spec: "Speed: 0.31 m/s steady | Torque: ~11 kg·cm/wheel"
+  },
+  dock: {
+    title: "Dual-Side Zero-Volt Auto-Charging Dock + ArUco",
+    desc: "Wall dock stays at 0.0V via plunger microswitch + 12V 30A relay. Robot rear charge pads ALSO stay at 0.0V via 20A Ideal Diode anti-backflow module + 10A fuse! ArUco marker guides omni alignment.",
+    spec: "Charger: 14.6V 5A CC/CV | Sensor: ACS712-20A"
+  }
+};
+
+// ==================== 2. STATE & DOM REFERENCES ====================
+const canvas = document.getElementById("isoCanvas");
+const ctx = canvas.getContext("2d");
+const zSlider = document.getElementById("zSlider");
+const armSlider = document.getElementById("armSlider");
+const dockSlider = document.getElementById("dockSlider");
+
+const state = {
+  view: "iso3d",
+  zMm: 980,       // 180 to 1050 mm shoulder height
+  armExt: 75,     // 10 to 100 %
+  dockPct: 0,     // 0 to 100 %
+  activeHotspot: "arms",
+  rotY: -0.46,
+  rotX: 0.28,
+  zoom: 1.0,
+  dragging: false,
+  lastX: 0,
+  lastY: 0
+};
+
+// Safe storage helpers (works even in restricted file:// or sandboxed preview panes)
+function safeGetStorage(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+function safeSetStorage(key, val) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(val));
+  } catch (e) {}
+}
+
+// Populate hotspot pills
+const hsPills = document.getElementById("hsPills");
+Object.keys(HOTSPOTS).forEach(key => {
+  const b = document.createElement("button");
+  b.className = "hs-pill" + (key === state.activeHotspot ? " active" : "");
+  b.textContent = key.toUpperCase();
+  b.onclick = () => selectHotspot(key);
+  b.dataset.key = key;
+  hsPills.appendChild(b);
+});
+
+function selectHotspot(key, skipRender) {
+  state.activeHotspot = key;
+  const h = HOTSPOTS[key];
+  document.getElementById("hsTitle").textContent = h.title;
+  document.getElementById("hsDesc").innerHTML = `${h.desc}<div style="margin-top:6px;font-family:var(--mono);font-size:11.5px;color:var(--green)">${h.spec}</div>`;
+  document.querySelectorAll(".hs-pill").forEach(p => p.classList.toggle("active", p.dataset.key === key));
+  if (!skipRender) renderActiveView();
+}
+
+function syncControls() {
+  state.zMm = +zSlider.value;
+  state.armExt = +armSlider.value;
+  state.dockPct = +dockSlider.value;
+
+  document.getElementById("zValText").textContent = `${state.zMm} mm`;
+  const reachMm = Math.round(130 + (state.armExt / 100) * 320);
+  document.getElementById("armValText").textContent = `${state.armExt}% (${reachMm} mm)`;
+  document.getElementById("dockValText").textContent = state.dockPct >= 95 ? "DOCKED (5A Chg)" : (state.dockPct > 0 ? `Aligning ${state.dockPct}%` : "Undocked");
+
+  // Telemetry calculations
+  const counterH = 864;
+  const clear = state.zMm - counterH;
+  const teleClear = document.getElementById("teleClear");
+  teleClear.textContent = (clear >= 0 ? "+" : "") + clear + " mm";
+  teleClear.className = "tele-v " + (clear >= 60 ? "status-ok" : (clear >= 0 ? "status-warn" : "status-bad"));
+
+  // CG forward shift estimate (mm from deck center; front support edge is ~115mm + caster at 245mm)
+  const cgX = -22 + (state.armExt / 100) * 58 + (state.zMm / 1050) * 14;
+  const teleCg = document.getElementById("teleCg");
+  if (cgX < 55) { teleCg.textContent = `SAFE (CG ${Math.round(cgX)}mm)`; teleCg.className = "tele-v status-ok"; }
+  else { teleCg.textContent = `CASTER GUARD`; teleCg.className = "tele-v status-warn"; }
+
+  const teleDrive = document.getElementById("teleDrive");
+  if (state.zMm <= 400) { teleDrive.textContent = "FULL (0.31 m/s)"; teleDrive.className = "tele-v status-ok"; }
+  else { teleDrive.textContent = "PARK / CREEP"; teleDrive.className = "tele-v status-warn"; }
+
+  const teleDock = document.getElementById("teleDock");
+  if (state.dockPct >= 95) {
+    teleDock.textContent = "14.6V / 5.0A";
+    teleDock.style.color = "var(--green)";
+  } else {
+    teleDock.textContent = "0.0 V (OPEN)";
+    teleDock.style.color = "var(--text-muted)";
+  }
+
+  renderActiveView();
+}
+
+zSlider.oninput = syncControls;
+armSlider.oninput = syncControls;
+dockSlider.oninput = syncControls;
+
+document.querySelectorAll(".preset-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".preset-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const p = btn.dataset.preset;
+    if (p === "floor") { zSlider.value = 210; armSlider.value = 85; dockSlider.value = 0; }
+    else if (p === "drive") { zSlider.value = 300; armSlider.value = 20; dockSlider.value = 0; }
+    else if (p === "kitchen") { zSlider.value = 980; armSlider.value = 78; dockSlider.value = 0; }
+    else if (p === "dock") { zSlider.value = 300; armSlider.value = 15; dockSlider.value = 100; }
+    syncControls();
+  };
+});
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.view = btn.dataset.view;
+    document.getElementById("isoCanvas").style.display = state.view === "iso3d" ? "block" : "none";
+    document.getElementById("sideSvg").style.display = state.view === "side" ? "block" : "none";
+    document.getElementById("topSvg").style.display = state.view === "top" ? "block" : "none";
+    const hints = {
+      iso3d: "Drag mouse to rotate 3D robot • Scroll to zoom • Adjust Z-height & Arm sliders on right",
+      side: "Exact millimeter-scale side profile vs. 864 mm Indian Kitchen Counter • Click components to inspect",
+      top: "Exact 500 mm Ø chassis footprint • 120° omni wheel layout & live Center-of-Gravity (CG) shift"
+    };
+    document.getElementById("stageHint").textContent = hints[state.view];
+    renderActiveView();
+  };
+});
+
+// ==================== 3. 3D ISOMETRIC CANVAS RENDERER ====================
+function syncCanvasResolution() {
+  const stage = document.getElementById("canvasStage");
+  const w = Math.max(480, Math.round(stage.clientWidth || 880));
+  const h = Math.max(480, Math.round(stage.clientHeight || 540));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w, h };
+}
+window.addEventListener("resize", () => {
+  if (state.view === "iso3d") renderIso3D();
+});
+
+canvas.addEventListener("pointerdown", e => {
+  state.dragging = true; state.lastX = e.clientX; state.lastY = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", e => {
+  if (!state.dragging) return;
+  const dx = e.clientX - state.lastX;
+  const dy = e.clientY - state.lastY;
+  state.rotY += dx * 0.008;
+  state.rotX = Math.max(-0.25, Math.min(1.25, state.rotX + dy * 0.007));
+  state.lastX = e.clientX; state.lastY = e.clientY;
+  if (state.view === "iso3d") renderIso3D();
+});
+canvas.addEventListener("pointerup", () => state.dragging = false);
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  state.zoom = Math.max(0.65, Math.min(1.65, state.zoom - e.deltaY * 0.0008));
+  if (state.view === "iso3d") renderIso3D();
+}, { passive: false });
+
+let viewW = 880, viewH = 540;
+
+function project3D(x, y, z) {
+  // Coordinates in mm: +X = forward, +Y = left, +Z = up
+  const cx = x - 40, cy = y, cz = z - 660;
+  const cosY = Math.cos(state.rotY), sinY = Math.sin(state.rotY);
+  const cosX = Math.cos(state.rotX), sinX = Math.sin(state.rotX);
+
+  // Rotate around Z (yaw)
+  const rx = cx * cosY - cy * sinY;
+  const ry = cx * sinY + cy * cosY;
+  // Rotate around horizontal axis (pitch)
+  const py = ry * cosX - cz * sinX;
+  const pz = ry * sinX + cz * cosX;
+
+  const baseScale = Math.min(viewW / 860, viewH / 560) * 0.345 * state.zoom;
+  const persp = 2600 / (2600 - py);
+  return {
+    sx: viewW * 0.48 + rx * baseScale * persp,
+    sy: viewH * 0.51 - pz * baseScale * persp,
+    depth: py
+  };
+}
+
+function makeBoxFaces(x0, y0, z0, x1, y1, z1, colors, tag) {
+  const pts = [
+    [x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],
+    [x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]
+  ];
+  const idx = [
+    { f:[4,5,6,7], c:colors.top },
+    { f:[0,3,2,1], c:colors.bot || colors.side },
+    { f:[0,1,5,4], c:colors.side },
+    { f:[2,3,7,6], c:colors.side },
+    { f:[1,2,6,5], c:colors.front || colors.side },
+    { f:[3,0,4,7], c:colors.back || colors.side }
+  ];
+  return idx.map(item => {
+    const proj = item.f.map(i => project3D(pts[i][0], pts[i][1], pts[i][2]));
+    const avgDepth = proj.reduce((s,p) => s + p.depth, 0) / 4;
+    return { proj, color: item.c, depth: avgDepth, stroke: colors.stroke || "rgba(255,255,255,0.16)", tag };
+  });
+}
+
+function makeCylinderDisc(cx, cy, z0, z1, radius, segs, colors, tag) {
+  const faces = [];
+  const topPts = [], botPts = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const px = cx + Math.cos(a) * radius;
+    const py = cy + Math.sin(a) * radius;
+    topPts.push(project3D(px, py, z1));
+    botPts.push(project3D(px, py, z0));
+  }
+  faces.push({
+    proj: topPts,
+    color: colors.top,
+    depth: topPts.reduce((s,p)=>s+p.depth,0)/segs,
+    stroke: colors.stroke || "rgba(255,255,255,0.22)",
+    tag
+  });
+  for (let i = 0; i < segs; i++) {
+    const n = (i + 1) % segs;
+    const p = [botPts[i], botPts[n], topPts[n], topPts[i]];
+    faces.push({
+      proj: p,
+      color: colors.side,
+      depth: (p[0].depth + p[1].depth + p[2].depth + p[3].depth) / 4,
+      stroke: "rgba(255,255,255,0.08)",
+      tag
+    });
+  }
+  return faces;
+}
+
+function makeLine3D(a, b, color, width) {
+  const pa = project3D(a[0], a[1], a[2]);
+  const pb = project3D(b[0], b[1], b[2]);
+  return { isLine: true, pa, pb, color, width, depth: (pa.depth + pb.depth) / 2 };
+}
+
+function renderIso3D() {
+  const dims = syncCanvasResolution();
+  viewW = dims.w;
+  viewH = dims.h;
+  ctx.clearRect(0, 0, viewW, viewH);
+
+  // Draw subtle floor grid in 3D
+  ctx.strokeStyle = "rgba(56,189,248,0.10)";
+  ctx.lineWidth = 1;
+  for (let g = -600; g <= 700; g += 150) {
+    const a = project3D(g, -550, 0), b = project3D(g, 550, 0);
+    ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+    const c = project3D(-600, g, 0), d = project3D(700, g, 0);
+    ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.lineTo(d.sx, d.sy); ctx.stroke();
+  }
+
+  const primitives = [];
+  const shiftX = -(state.dockPct / 100) * 140; // robot backs up toward dock when dockPct increases
+
+  // --- KITCHEN COUNTER REFERENCE (Forward at X = +380..+720, Z = 0..864) ---
+  primitives.push(...makeBoxFaces(380, -340, 0, 700, 340, 840, {
+    top: "rgba(30,41,59,0.35)", side: "rgba(30,41,59,0.22)", front: "rgba(30,41,59,0.26)", stroke: "rgba(148,163,184,0.22)"
+  }));
+  // Granite countertop slab (840..864 mm)
+  primitives.push(...makeBoxFaces(365, -350, 840, 710, 350, 864, {
+    top: "rgba(71,85,105,0.58)", side: "rgba(51,65,85,0.65)", front: "rgba(100,116,139,0.55)", stroke: "rgba(226,232,240,0.38)"
+  }));
+  // Target Mug on kitchen counter
+  primitives.push(...makeCylinderDisc(465, 0, 864, 964, 38, 12, {
+    top: "#f59e0b", side: "#d97706", stroke: "#fde68a"
+  }));
+
+  // --- REAR ZERO-VOLT CHARGING DOCK (at X = -470..-360) ---
+  const dockHi = state.activeHotspot === "dock";
+  primitives.push(...makeBoxFaces(-480, -140, 0, -380, 140, 260, {
+    top: dockHi ? "#38bdf8" : "#1e293b",
+    side: "#0f172a",
+    front: dockHi ? "#0284c7" : "#334155",
+    stroke: state.dockPct >= 95 ? "#34d399" : "#38bdf8"
+  }, "dock"));
+  // ArUco marker panel on dock
+  primitives.push(...makeBoxFaces(-380, -55, 130, -372, 55, 240, {
+    top: "#f8fafc", side: "#e2e8f0", front: "#ffffff", stroke: "#0f172a"
+  }));
+
+  // --- ROBOT BASE (500mm dia hex/circle deck at Z = 95..112 mm) ---
+  const baseHi = state.activeHotspot === "base";
+  primitives.push(...makeCylinderDisc(shiftX, 0, 95, 112, 250, 18, {
+    top: baseHi ? "#0369a1" : "#334155",
+    side: "#1e293b",
+    stroke: baseHi ? "#38bdf8" : "#64748b"
+  }, "base"));
+
+  // 3x 100mm Omni Wheels at -60, +60, 180 deg
+  [-60, 60, 180].forEach(deg => {
+    const rad = deg * Math.PI / 180;
+    const wx = shiftX + Math.cos(rad) * 215;
+    const wy = Math.sin(rad) * 215;
+    primitives.push(...makeBoxFaces(wx - 22, wy - 44, 0, wx + 22, wy + 44, 100, {
+      top: "#0f172a", side: "#1e293b", front: "#475569", stroke: "#38bdf8"
+    }, "base"));
+  });
+
+  // Front anti-tip caster
+  primitives.push(...makeCylinderDisc(shiftX + 235, 0, 5, 42, 18, 10, {
+    top: "#fbbf24", side: "#b45309", stroke: "#fde68a"
+  }));
+
+  // --- REAR 12.8V LiFePO4 BATTERY ---
+  const batHi = state.activeHotspot === "battery";
+  primitives.push(...makeBoxFaces(shiftX - 210, -85, 112, shiftX - 110, 85, 212, {
+    top: batHi ? "#34d399" : "#059669",
+    side: "#047857",
+    front: "#10b981",
+    stroke: "#a7f3d0"
+  }, "battery"));
+
+  // --- ONBOARD LINUX LAPTOP (Angled/flat dock at center-rear) ---
+  const lapHi = state.activeHotspot === "laptop";
+  primitives.push(...makeBoxFaces(shiftX - 100, -165, 122, shiftX + 18, 165, 152, {
+    top: lapHi ? "#818cf8" : "#475569",
+    side: "#1e293b",
+    front: "#64748b",
+    stroke: lapHi ? "#c7d2fe" : "#94a3b8"
+  }, "laptop"));
+  // Tilted laptop display
+  primitives.push(...makeBoxFaces(shiftX - 100, -160, 152, shiftX - 75, 160, 345, {
+    top: "#1e1b4b", side: "#312e81", front: lapHi ? "#6366f1" : "#1e293b", stroke: "#818cf8"
+  }, "laptop"));
+
+  // --- 4040 VERTICAL MAST (+50 mm forward of center, Z = 112..1312 mm) ---
+  const mastX = shiftX + 50;
+  const mastHi = state.activeHotspot === "mast";
+  primitives.push(...makeBoxFaces(mastX - 20, -20, 112, mastX + 20, 20, 1312, {
+    top: "#38bdf8",
+    side: mastHi ? "#0284c7" : "#1e293b",
+    front: mastHi ? "#38bdf8" : "#0f172a",
+    stroke: mastHi ? "#7dd3fc" : "#475569"
+  }, "mast"));
+
+  // MGN12H Linear Rail (front face of mast, Z = 180..1180)
+  primitives.push(...makeBoxFaces(mastX + 20, -6, 180, mastX + 30, 6, 1180, {
+    top: "#cbd5e1", side: "#94a3b8", front: "#e2e8f0", stroke: "#ffffff"
+  }));
+  // T8 Lead Screw
+  primitives.push(makeLine3D([mastX + 42, 0, 165], [mastX + 42, 0, 1245], "#fbbf24", 3.5));
+
+  // Rear 45-deg Diagonal Braces (2x)
+  primitives.push(makeLine3D([shiftX - 160, -135, 115], [mastX - 15, -15, 530], "#64748b", 6));
+  primitives.push(makeLine3D([shiftX - 160,  135, 115], [mastX - 15,  15, 530], "#64748b", 6));
+
+  // NEMA 17 MKS SERVO42C at bottom of mast
+  const stepHi = state.activeHotspot === "stepper";
+  primitives.push(...makeBoxFaces(mastX + 20, -24, 112, mastX + 68, 24, 166, {
+    top: stepHi ? "#f472b6" : "#ec4899",
+    side: "#9d174d",
+    front: "#db2777",
+    stroke: "#fbcfe8"
+  }, "stepper"));
+
+  // --- MOVING DUAL-BLOCK Z-CARRIAGE ---
+  const z = state.zMm;
+  const armHi = state.activeHotspot === "arms";
+  primitives.push(...makeBoxFaces(mastX + 26, -155, z - 85, mastX + 74, 155, z + 30, {
+    top: armHi ? "#38bdf8" : "#0ea5e9",
+    side: "#0369a1",
+    front: "#0284c7",
+    stroke: "#bae6fd"
+  }, "arms"));
+
+  // --- ANDROID PHONE CAMERA (Centered on carriage) ---
+  const phHi = state.activeHotspot === "phone";
+  primitives.push(...makeBoxFaces(mastX + 74, -40, z + 15, mastX + 94, 40, z + 145, {
+    top: "#334155",
+    side: "#0f172a",
+    front: phHi ? "#22d3ee" : "#06b6d4",
+    stroke: "#a5f3fc"
+  }, "phone"));
+
+  // --- DUAL SO-101 ARMS (Left Y = +130, Right Y = -130) ---
+  const extFrac = state.armExt / 100;
+  const shPitch = 0.25 + extFrac * 0.65; // radians forward
+  const elPitch = 1.25 - extFrac * 0.78;
+  const L1 = 210, L2 = 225;
+
+  [-130, 130].forEach(armY => {
+    const sx = mastX + 74, sy = armY, sz = z;
+    // Upper arm
+    const ex = sx + Math.sin(shPitch) * L1;
+    const ez = sz + Math.cos(shPitch) * L1 * 0.55;
+    // Forearm + gripper
+    const wx = ex + Math.cos(elPitch * 0.5) * L2 * (0.45 + 0.55 * extFrac);
+    const wz = ez - Math.sin(elPitch * 0.6) * L2 * 0.55;
+
+    primitives.push(makeLine3D([sx, sy, sz], [ex, sy, ez], armHi ? "#fbbf24" : "#f59e0b", 11));
+    primitives.push(makeLine3D([ex, sy, ez], [wx, sy, wz], armHi ? "#fde68a" : "#fbbf24", 9));
+    // TPU Gripper tips
+    primitives.push(makeLine3D([wx, sy, wz], [wx + 48, sy - 18, wz - 8], "#34d399", 5));
+    primitives.push(makeLine3D([wx, sy, wz], [wx + 48, sy + 18, wz - 8], "#34d399", 5));
+    // Shoulder servo block
+    primitives.push(...makeBoxFaces(sx - 18, sy - 22, sz - 22, sx + 18, sy + 22, sz + 22, {
+      top: "#f59e0b", side: "#b45309", front: "#d97706", stroke: "#fef3c7"
+    }));
+  });
+
+  // Painter's algorithm sort (back-to-front)
+  primitives.sort((a, b) => a.depth - b.depth);
+
+  primitives.forEach(item => {
+    if (item.isLine) {
+      ctx.beginPath();
+      ctx.moveTo(item.pa.sx, item.pa.sy);
+      ctx.lineTo(item.pb.sx, item.pb.sy);
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.width * state.zoom;
+      ctx.lineCap = "round";
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(item.proj[0].sx, item.proj[0].sy);
+      for (let i = 1; i < item.proj.length; i++) ctx.lineTo(item.proj[i].sx, item.proj[i].sy);
+      ctx.closePath();
+      ctx.fillStyle = item.color;
+      ctx.fill();
+      ctx.strokeStyle = item.stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  });
+
+  // 3D Floating Dimension Labels with clean leader lines
+  const lbls = [
+    { a: project3D(mastX, 0, 1312), p: project3D(mastX - 180, 0, 1365), text: "1.2 m 4040 Mast", color: "#38bdf8" },
+    { a: project3D(mastX + 94, 0, z + 100), p: project3D(mastX + 165, -240, z + 215), text: "Phone Cam (USB-C)", color: "#22d3ee" },
+    { a: project3D(520, 0, 864), p: project3D(580, 0, 1085), text: "864 mm Kitchen Counter", color: "#fbbf24" },
+    { a: project3D(-430, 0, 260), p: project3D(-480, 0, 410), text: "0V Auto-Dock + ArUco", color: "#34d399" },
+    { a: project3D(shiftX - 50, -140, 240), p: project3D(shiftX - 240, -240, 520), text: "Onboard Laptop + LiFePO4", color: "#a5b4fc" }
+  ];
+  ctx.font = "bold 11.5px -apple-system, sans-serif";
+  lbls.forEach(l => {
+    ctx.beginPath();
+    ctx.moveTo(l.a.sx, l.a.sy);
+    ctx.lineTo(l.p.sx, l.p.sy);
+    ctx.strokeStyle = l.color;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = "rgba(11,16,27,0.88)";
+    const w = ctx.measureText(l.text).width + 14;
+    ctx.fillRect(l.p.sx - w / 2, l.p.sy - 11, w, 20);
+    ctx.strokeStyle = l.color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(l.p.sx - w / 2, l.p.sy - 11, w, 20);
+    ctx.fillStyle = l.color;
+    ctx.textAlign = "center";
+    ctx.fillText(l.text, l.p.sx, l.p.sy + 3);
+  });
+}
+
+// ==================== 4. SIDE PROFILE (KITCHEN REACH) SVG ====================
+function renderSideSvg() {
+  const svg = document.getElementById("sideSvg");
+  // Scale: 1 mm = 0.33 px; Floor at Y = 510; Robot center at X = 420
+  const sc = 0.33;
+  const floorY = 510;
+  const dockShiftPx = (state.dockPct / 100) * 58;
+  const cx = 430 - dockShiftPx;
+  const mmY = mm => floorY - mm * sc;
+  const mastX = cx + 50 * sc;
+  const zY = mmY(state.zMm);
+
+  const ext = state.armExt / 100;
+  const shX = mastX + 24;
+  const shY = zY;
+  const elX = shX + (45 + ext * 55);
+  const elY = shY - (38 - ext * 30);
+  const grX = elX + (35 + ext * 78);
+  const grY = elY + (15 + ext * 22);
+
+  const counterX = 565;
+  const counterTopY = mmY(864);
+  const upperCabBotY = mmY(1400);
+
+  svg.innerHTML = `
+    <!-- Floor -->
+    <line x1="20" y1="${floorY}" x2="900" y2="${floorY}" stroke="#475569" stroke-width="2.5"/>
+    <text x="40" y="${floorY + 20}" fill="#93a7cc" font-size="11" font-family="monospace">FLOOR LEVEL (0 mm)</text>
+
+    <!-- Height ruler on left -->
+    ${[0, 300, 600, 864, 1050, 1320].map(h => `
+      <line x1="60" y1="${mmY(h)}" x2="880" y2="${mmY(h)}" stroke="${h === 864 ? 'rgba(251,191,36,0.35)' : 'rgba(148,163,184,0.12)'}" stroke-dasharray="${h===864?'6 4':'3 5'}"/>
+      <text x="54" y="${mmY(h)+4}" text-anchor="end" fill="${h===864?'#fbbf24':'#64748b'}" font-size="10.5" font-family="monospace">${h}mm</text>
+    `).join("")}
+
+    <!-- Wall Auto-Charging Dock -->
+    <g onclick="selectHotspot('dock')" style="cursor:pointer">
+      <rect x="115" y="${mmY(280)}" width="52" height="${280*sc}" rx="4" fill="#182338" stroke="${state.dockPct>=95?'#34d399':'#38bdf8'}" stroke-width="2"/>
+      <rect x="167" y="${mmY(220)}" width="12" height="36" fill="#fff" stroke="#0f172a"/>
+      <rect x="167" y="${mmY(125)}" width="18" height="10" fill="#fbbf24"/>
+      <text x="141" y="${mmY(295)}" text-anchor="middle" fill="#34d399" font-size="11" font-weight="700">0V Dock</text>
+      <text x="141" y="${mmY(295)+13}" text-anchor="middle" fill="#93a7cc" font-size="9.5">+ ArUco</text>
+    </g>
+
+    <!-- Indian Kitchen Counter (864 mm) & Overhead Cabinet (1400 mm) -->
+    <rect x="${counterX}" y="${counterTopY}" width="260" height="${864*sc}" fill="rgba(30,41,59,0.55)" stroke="#475569" stroke-width="1.5"/>
+    <rect x="${counterX - 10}" y="${counterTopY}" width="275" height="12" rx="2" fill="#64748b" stroke="#cbd5e1"/>
+    <text x="${counterX + 125}" y="${counterTopY + 34}" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="700">Standard Indian Kitchen Counter</text>
+    <text x="${counterX + 125}" y="${counterTopY + 50}" text-anchor="middle" fill="#93a7cc" font-size="10.5">Height: 864 mm (34 in) &bull; Depth: 600 mm</text>
+    <!-- Mug on Counter -->
+    <rect x="${counterX + 35}" y="${counterTopY - 34}" width="24" height="34" rx="3" fill="#f59e0b" stroke="#fde68a"/>
+    <path d="M${counterX+59},${counterTopY-27} C${counterX+69},${counterTopY-27} ${counterX+69},${counterTopY-10} ${counterX+59},${counterTopY-10}" fill="none" stroke="#fde68a" stroke-width="2.5"/>
+
+    <!-- Overhead cabinet hint -->
+    <rect x="${counterX + 70}" y="${upperCabBotY - 52}" width="190" height="52" fill="rgba(30,41,59,0.35)" stroke="#334155" stroke-dasharray="4 3"/>
+    <text x="${counterX + 165}" y="${upperCabBotY - 22}" text-anchor="middle" fill="#64748b" font-size="10">Overhead Cabinet (~1,400 mm)</text>
+
+    <!-- Reach Envelope Arc (centered at shoulder) -->
+    <circle cx="${shX}" cy="${shY}" r="${450*sc}" fill="rgba(56,189,248,0.08)" stroke="rgba(56,189,248,0.45)" stroke-dasharray="5 4"/>
+
+    <!-- Phone Camera FOV Cone -->
+    <polygon points="${shX+4},${shY-30} ${shX+220},${shY+55} ${shX+220},${shY-75}" fill="rgba(34,211,238,0.08)"/>
+
+    <!-- ROBOT BASE & WHEELS -->
+    <g onclick="selectHotspot('base')" style="cursor:pointer">
+      <rect x="${cx - 250*sc}" y="${mmY(112)}" width="${500*sc}" height="8" rx="2" fill="#475569" stroke="#94a3b8"/>
+      <!-- Rear & Front Wheels -->
+      <circle cx="${cx - 215*sc}" cy="${mmY(50)}" r="${50*sc}" fill="#0f172a" stroke="#38bdf8" stroke-width="3"/>
+      <circle cx="${cx + 107*sc}" cy="${mmY(50)}" r="${50*sc}" fill="#0f172a" stroke="#38bdf8" stroke-width="3"/>
+      <!-- Front anti-tip ball caster -->
+      <circle cx="${cx + 235*sc}" cy="${mmY(18)}" r="6" fill="#fbbf24" stroke="#fde68a"/>
+      <text x="${cx + 235*sc}" y="${mmY(18) + 28}" text-anchor="middle" fill="#fbbf24" font-size="9.5">Anti-Tip</text>
+    </g>
+
+    <!-- LiFePO4 Battery -->
+    <g onclick="selectHotspot('battery')" style="cursor:pointer">
+      <rect x="${cx - 210*sc}" y="${mmY(212)}" width="${105*sc}" height="${100*sc}" rx="4" fill="#059669" stroke="#a7f3d0"/>
+      <text x="${cx - 157*sc}" y="${mmY(160)}" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">LiFePO4</text>
+    </g>
+
+    <!-- Onboard Laptop -->
+    <g onclick="selectHotspot('laptop')" style="cursor:pointer">
+      <polygon points="${cx - 95*sc},${mmY(115)} ${cx + 15*sc},${mmY(115)} ${cx + 15*sc},${mmY(145)} ${cx - 95*sc},${mmY(145)}" fill="#475569" stroke="#cbd5e1"/>
+      <line x1="${cx - 90*sc}" y1="${mmY(145)}" x2="${cx - 125*sc}" y2="${mmY(320)}" stroke="#818cf8" stroke-width="6" stroke-linecap="round"/>
+      <text x="${cx - 48*sc}" y="${mmY(240)}" text-anchor="middle" fill="#a5b4fc" font-size="10" font-weight="700">Linux Laptop</text>
+    </g>
+
+    <!-- Rear 45-deg Diagonal Brace -->
+    <line x1="${cx - 155*sc}" y1="${mmY(115)}" x2="${mastX - 6}" y2="${mmY(530)}" stroke="#64748b" stroke-width="6"/>
+
+    <!-- 4040 Vertical Mast & Rail -->
+    <g onclick="selectHotspot('mast')" style="cursor:pointer">
+      <rect x="${mastX - 7}" y="${mmY(1312)}" width="14" height="${1200*sc}" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+      <rect x="${mastX + 7}" y="${mmY(1180)}" width="5" height="${1000*sc}" fill="#e2e8f0"/>
+      <line x1="${mastX + 16}" y1="${mmY(165)}" x2="${mastX + 16}" y2="${mmY(1245)}" stroke="#fbbf24" stroke-width="2.5"/>
+      <text x="${mastX}" y="${mmY(1335)}" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="700">1.2 m 4040 Mast (1,312 mm top)</text>
+    </g>
+
+    <!-- NEMA 17 SERVO42C at bottom -->
+    <g onclick="selectHotspot('stepper')" style="cursor:pointer">
+      <rect x="${mastX + 8}" y="${mmY(166)}" width="18" height="18" fill="#db2777" stroke="#fbcfe8"/>
+    </g>
+
+    <!-- Dual-Block Z-Carriage & Phone -->
+    <g onclick="selectHotspot('arms')" style="cursor:pointer">
+      <rect x="${mastX + 9}" y="${zY - 12}" width="16" height="44" rx="3" fill="#0284c7" stroke="#bae6fd" stroke-width="1.5"/>
+    </g>
+    <g onclick="selectHotspot('phone')" style="cursor:pointer">
+      <rect x="${mastX + 20}" y="${zY - 46}" width="8" height="32" rx="2" fill="#06b6d4" stroke="#a5f3fc"/>
+      <text x="${mastX + 34}" y="${zY - 34}" fill="#22d3ee" font-size="10" font-weight="700">Phone Cam</text>
+    </g>
+
+    <!-- SO-101 Arm Kinematics -->
+    <g onclick="selectHotspot('arms')" style="cursor:pointer">
+      <line x1="${shX}" y1="${shY}" x2="${elX}" y2="${elY}" stroke="#f59e0b" stroke-width="9" stroke-linecap="round"/>
+      <line x1="${elX}" y1="${elY}" x2="${grX}" y2="${grY}" stroke="#fbbf24" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="${shX}" cy="${shY}" r="6" fill="#0f172a" stroke="#fbbf24" stroke-width="2"/>
+      <circle cx="${elX}" cy="${elY}" r="5" fill="#0f172a" stroke="#fbbf24" stroke-width="2"/>
+      <!-- TPU Gripper -->
+      <path d="M${grX},${grY} L${grX+16},${grY-7} M${grX},${grY} L${grX+16},${grY+7}" stroke="#34d399" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+
+    <!-- Live Z-Height Callout -->
+    <line x1="${mastX - 55}" y1="${floorY}" x2="${mastX - 55}" y2="${zY}" stroke="#34d399" stroke-width="1.5" stroke-dasharray="3 3"/>
+    <rect x="${mastX - 108}" y="${(floorY + zY)/2 - 11}" width="98" height="22" rx="4" fill="#0b101b" stroke="#34d399"/>
+    <text x="${mastX - 59}" y="${(floorY + zY)/2 + 4}" text-anchor="middle" fill="#34d399" font-size="11" font-weight="700" font-family="monospace">Z = ${state.zMm} mm</text>
+  `;
+}
+
+// ==================== 5. TOP-DOWN CHASSIS & CG SVG ====================
+function renderTopSvg() {
+  const svg = document.getElementById("topSvg");
+  const cx = 430, cy = 270;
+  const sc = 0.72; // 1 mm = 0.72 px (500 mm dia = 360 px)
+  const R = 250 * sc;
+  const wR = 215 * sc;
+
+  const wheels = [
+    { name: "M1 Front-Left (-60°)", ang: -60 },
+    { name: "M2 Front-Right (+60°)", ang: 60 },
+    { name: "M3 Rear (180°)", ang: 180 }
+  ].map(w => {
+    const rad = w.ang * Math.PI / 180;
+    return { ...w, x: cx + Math.cos(rad) * wR, y: cy + Math.sin(rad) * wR };
+  });
+
+  // Live CG position (in mm from center)
+  const cgXmm = -22 + (state.armExt / 100) * 58 + (state.zMm / 1050) * 14;
+  const cgPx = cx + cgXmm * sc;
+
+  svg.innerHTML = `
+    <!-- Direction arrow -->
+    <text x="${cx + R + 48}" y="${cy + 5}" fill="#38bdf8" font-size="13" font-weight="800">FRONT &rarr;</text>
+    <text x="${cx - R - 110}" y="${cy + 5}" fill="#34d399" font-size="12" font-weight="700">&larr; REAR (DOCK)</text>
+
+    <!-- 500 mm Circular Deck -->
+    <circle cx="${cx}" cy="${cy}" r="${R}" fill="#141e33" stroke="#64748b" stroke-width="3"/>
+    <circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="rgba(56,189,248,0.2)" stroke-dasharray="6 4"/>
+    <text x="${cx}" y="${cy - R - 14}" text-anchor="middle" fill="#93a7cc" font-size="12" font-family="monospace">500 mm &Oslash; Marine Plywood / 5 mm Al Deck</text>
+
+    <!-- Support Stability Triangle -->
+    <polygon points="${wheels.map(w => `${w.x},${w.y}`).join(' ')}" fill="rgba(52,211,153,0.09)" stroke="#34d399" stroke-width="1.8" stroke-dasharray="6 4"/>
+
+    <!-- Rear Charging Pads -->
+    <g onclick="selectHotspot('dock')" style="cursor:pointer">
+      <rect x="${cx - R - 8}" y="${cy - 48}" width="12" height="32" rx="2" fill="#fbbf24"/>
+      <rect x="${cx - R - 8}" y="${cy + 16}" width="12" height="32" rx="2" fill="#94a3b8"/>
+      <text x="${cx - R - 16}" y="${cy - 28}" text-anchor="end" fill="#fbbf24" font-size="10">+14.6V (Diode)</text>
+      <text x="${cx - R - 16}" y="${cy + 36}" text-anchor="end" fill="#94a3b8" font-size="10">GND (1st)</text>
+    </g>
+
+    <!-- LiFePO4 Battery Bay -->
+    <g onclick="selectHotspot('battery')" style="cursor:pointer">
+      <rect x="${cx - 195*sc}" y="${cy - 85*sc}" width="${95*sc}" height="${170*sc}" rx="6" fill="rgba(5,150,105,0.45)" stroke="#34d399" stroke-width="2"/>
+      <text x="${cx - 147*sc}" y="${cy - 6}" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">12.8V 12Ah</text>
+      <text x="${cx - 147*sc}" y="${cy + 10}" text-anchor="middle" fill="#a7f3d0" font-size="10">LiFePO4 (1.5 kg)</text>
+    </g>
+
+    <!-- Onboard Linux Laptop Bay -->
+    <g onclick="selectHotspot('laptop')" style="cursor:pointer">
+      <rect x="${cx - 90*sc}" y="${cy - 155*sc}" width="${115*sc}" height="${310*sc}" rx="6" fill="rgba(99,102,241,0.22)" stroke="#818cf8" stroke-width="2"/>
+      <text x="${cx - 32*sc}" y="${cy - 6}" text-anchor="middle" fill="#c7d2fe" font-size="11.5" font-weight="700">Onboard Laptop</text>
+      <text x="${cx - 32*sc}" y="${cy + 11}" text-anchor="middle" fill="#93a7cc" font-size="10">~2.4 kg Low Ballast</text>
+    </g>
+
+    <!-- Electronics Bay (ESP32-S3 + 3x BTS7960) -->
+    <rect x="${cx + 38*sc}" y="${cy + 65*sc}" width="${100*sc}" height="${82*sc}" rx="5" fill="rgba(34,211,238,0.14)" stroke="#22d3ee"/>
+    <text x="${cx + 88*sc}" y="${cy + 102*sc}" text-anchor="middle" fill="#22d3ee" font-size="10" font-weight="700">ESP32-S3 +</text>
+    <text x="${cx + 88*sc}" y="${cy + 118*sc}" text-anchor="middle" fill="#22d3ee" font-size="10">3&times; BTS7960</text>
+
+    <!-- 4040 Mast Footprint (+50 mm forward) -->
+    <g onclick="selectHotspot('mast')" style="cursor:pointer">
+      <rect x="${cx + 30*sc}" y="${cy - 20*sc}" width="${40*sc}" height="${40*sc}" fill="#0284c7" stroke="#38bdf8" stroke-width="2"/>
+      <text x="${cx + 50*sc}" y="${cy - 28*sc}" text-anchor="middle" fill="#38bdf8" font-size="10.5" font-weight="700">4040 Mast (+50mm)</text>
+    </g>
+
+    <!-- Dual SO-101 Arm Projections -->
+    <g onclick="selectHotspot('arms')" style="cursor:pointer">
+      <line x1="${cx + 75*sc}" y1="${cy - 125*sc}" x2="${cx + (75 + 140 + state.armExt*2.6)*sc}" y2="${cy - 125*sc}" stroke="#fbbf24" stroke-width="10" stroke-linecap="round"/>
+      <line x1="${cx + 75*sc}" y1="${cy + 125*sc}" x2="${cx + (75 + 140 + state.armExt*2.6)*sc}" y2="${cy + 125*sc}" stroke="#fbbf24" stroke-width="10" stroke-linecap="round"/>
+      <text x="${cx + 210*sc}" y="${cy - 142*sc}" fill="#fbbf24" font-size="10.5" font-weight="700">Left SO-101 Arm</text>
+      <text x="${cx + 210*sc}" y="${cy + 150*sc}" fill="#fbbf24" font-size="10.5" font-weight="700">Right SO-101 Arm</text>
+    </g>
+
+    <!-- 3x 100mm Omni Wheels -->
+    ${wheels.map(w => `
+      <g transform="translate(${w.x},${w.y}) rotate(${w.ang + 90})" onclick="selectHotspot('base')" style="cursor:pointer">
+        <rect x="-36" y="-14" width="72" height="28" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="2.5"/>
+        <line x1="-22" y1="-14" x2="-22" y2="14" stroke="#475569"/>
+        <line x1="0" y1="-14" x2="0" y2="14" stroke="#475569"/>
+        <line x1="22" y1="-14" x2="22" y2="14" stroke="#475569"/>
+      </g>
+      <text x="${w.x}" y="${w.y + (w.ang===180?34:(w.ang<0?-26:34))}" text-anchor="middle" fill="#e6eefc" font-size="10.5" font-weight="700">${w.name}</text>
+    `).join("")}
+
+    <!-- Front Anti-Tip Caster -->
+    <circle cx="${cx + 235*sc}" cy="${cy}" r="11" fill="#fbbf24" stroke="#fef3c7" stroke-width="2"/>
+    <text x="${cx + 235*sc}" y="${cy + 26}" text-anchor="middle" fill="#fbbf24" font-size="10" font-weight="700">Anti-Tip Caster</text>
+
+    <!-- Live Center of Gravity Marker -->
+    <circle cx="${cgPx}" cy="${cy}" r="9" fill="#f87171" stroke="#fff" stroke-width="2"/>
+    <line x1="${cgPx-14}" y1="${cy}" x2="${cgPx+14}" y2="${cy}" stroke="#fff" stroke-width="1.5"/>
+    <line x1="${cgPx}" y1="${cy-14}" x2="${cgPx}" y2="${cy+14}" stroke="#fff" stroke-width="1.5"/>
+    <rect x="${cgPx - 46}" y="${cy + 16}" width="92" height="20" rx="4" fill="#0b101b" stroke="#f87171"/>
+    <text x="${cgPx}" y="${cy + 30}" text-anchor="middle" fill="#fca5a5" font-size="10.5" font-weight="800" font-family="monospace">CG: ${Math.round(cgXmm)} mm</text>
+  `;
+}
+
+function renderActiveView() {
+  if (state.view === "iso3d") renderIso3D();
+  else if (state.view === "side") renderSideSvg();
+  else renderTopSvg();
+}
+
+// ==================== 6. INTERACTIVE BOM & COST CALCULATOR ====================
+function getBomItems() {
+  const stage = document.getElementById("cfgStage").value;
+  const lidar = document.getElementById("cfgLidar").value;
+  const servo = document.getElementById("cfgServo").value;
+  const drive = document.getElementById("cfgDrive").value;
+  const laptop = document.getElementById("cfgLaptop").value;
+  const bench = document.getElementById("cfgBench").value;
+
+  const isHeavy = drive === "heavy";
+  const allItems = [
+    // STAGE 1: AUTONOMOUS BASE, LOCALIZATION & ZERO-VOLT AUTO-DOCK
+    { id: "m_drive", stage: "stage1", cat: "Stage 1 — A. Autonomous Omni Drive Base (4 Rough Cuts!)",
+      name: isHeavy ? "IG45 Planetary 12V 100 RPM Encoder Motor (30 kg·cm, 8 mm shaft)" : "JGB37-520 12V 60 RPM DC Gearmotor w/ Quad Hall Encoder (6 mm D-shaft)",
+      qty: 3, unit: isHeavy ? 3650 : 1330, vendor: isHeavy ? "Robokits India" : "Vishaworld / Robokits",
+      badge: isHeavy ? "HEAVY" : null },
+    { id: "omni", stage: "stage1", cat: "Stage 1 — A. Autonomous Omni Drive Base (4 Rough Cuts!)",
+      name: "EasyMech 100 mm Glass-Fiber Omni Wheel (47.5 mm PCD)", qty: 3, unit: 1100, vendor: "The Engineer Store / Robu.in" },
+    { id: "hubs", stage: "stage1", cat: "Stage 1 — A. Autonomous Omni Drive Base (4 Rough Cuts!)",
+      name: isHeavy ? "8 mm Bore Heavy-Duty Wheel Coupling Hubs (match wheel PCD) + 5V→3.3V Level Shifters" : "EasyMech 6 mm Anti-Slip Motor Coupling Hub (47.5 mm PCD)",
+      qty: 3, unit: isHeavy ? 650 : 739, vendor: "Robu.in" },
+    { id: "drv", stage: "stage1", cat: "Stage 1 — A. Autonomous Omni Drive Base (4 Rough Cuts!)",
+      name: "BTS7960 43A H-Bridge Motor Driver Module (Wire VCC to 3.3V!)", qty: 3, unit: 280, vendor: "Atomlab / TechDelivers" },
+    { id: "deck", stage: "stage1", cat: "Stage 1 — A. Autonomous Omni Drive Base (4 Rough Cuts!)",
+      name: "Print-First Stacked 2020 Base Studs (2× 1 m 2020 -> 2×440 + 3×320 mm; ZERO L-brackets!) + Front Anti-Tip Caster",
+      qty: 1, unit: 980, vendor: "Robokits / Fastdep / Local", badge: "FIX" },
+    { id: "hw_s1", stage: "stage1", cat: "Stage 1 — A. Autonomous Omni Drive Base (4 Rough Cuts!)",
+      name: "Stage-1 2020 Fastener Kit (45× 2020 M5 T-nuts + M5×12/16, 20× M3×8, 4× M4×14, 2× M6×50)",
+      qty: 1, unit: 450, vendor: "Robu.in / Fastdep", badge: "FIX" },
+
+    { id: "esp32", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "ESP32-S3 DevKitC-1 N16R8 (16 MB Flash, 8 MB PSRAM, USB-C)", qty: 1, unit: 750, vendor: "Techiesms / Robu.in" },
+    { id: "imu", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "MPU-6050 (GY-521) or ICM-20948 I2C IMU Module (TCA9548A Ch 0 — kills omni yaw drift for EKF & SLAM!)",
+      qty: 1, unit: 350, vendor: "Robocraze / Robu.in / Quartz", badge: "NEW" },
+    { id: "vl53", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "GY-530 VL53L0X Laser Time-of-Flight Modules (4× Base Perimeter +30°/-30°/±90° + 2× Front Downward Cliff, 3.3V I2C)",
+      qty: 6, unit: 180, vendor: "Robu.in / Robocraze / Quartz", badge: "NEW" },
+    { id: "tca", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "TCA9548A 8-Channel I2C Multiplexer Breakout (connects IMU + all 6× VL53L0X on GPIO 40/41 — 0 extra pins!)",
+      qty: 1, unit: 95, vendor: "Robu.in / Robocraze", badge: "NEW" },
+    { id: "hcsr04p", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "HC-SR04P Wide-Voltage Ultrasonic Sensor (3.3V-safe front nose glass-door & mirror detector — verify 'P' version!)",
+      qty: 1, unit: 110, vendor: "Robu.in / Robocraze", badge: "NEW" },
+    { id: "bumper", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "3× KW11-3Z / SS-5GL Micro Lever Bumper Switches + 2× Light Return Springs (wired NC in series -> GPIO 42)",
+      qty: 1, unit: 90, vendor: "Robocraze / Local", badge: "NEW" },
+    { id: "dockcam", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "720p Wide-Angle Rear USB Docking Webcam (mounts on RearXBar facing -X for live ArUco auto-docking!)",
+      qty: 1, unit: 550, vendor: "Amazon.in / Local", badge: "NEW" },
+    { id: "usbhub", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "Powered USB 3.0 Hub (7-Port — Stage-1 ESP32/Phone/DockCam + ready for Stage-2 SO-101 arms)", qty: 1, unit: 850, vendor: "Amazon.in" },
+    { id: "usbc_s1", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "Stage-1 USB Data Leads (1× 0.6 m USB-C for Phone SLAM + 1× 0.3 m Laptop-to-Hub Lead)", qty: 1, unit: 350, vendor: "Amazon.in" },
+    { id: "acs712", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "ACS712-20A Hall-Effect Current Sensor (detects > 1.5 A dock charge & monitors battery draw)",
+      qty: 1, unit: 180, vendor: "Robocraze / Quartz", badge: "FIX" },
+
+    { id: "batt", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "12.8V 12Ah LiFePO4 Battery w/ Smart BMS (Verify TRUE 153.6 Wh & Common-Port BMS!)",
+      qty: 1, unit: 3499, vendor: "Pranax / Verified India Vendor" },
+    { id: "chg", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "14.6V 5A CC/CV LiFePO4 Table-Top Charger (75W, Auto-Cutoff — mounts inside dock)",
+      qty: 1, unit: 2394, vendor: "Quartz Components" },
+    { id: "buck5v", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "12V → 5V 3A Buck Converter (XL4015 / LM2596) for ESP32-S3 & USB Hub", qty: 1, unit: 150, vendor: "Robocraze" },
+    { id: "safety_s1", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "Stage-1 Power Safety & Wiring Kit (Mushroom E-Stop, 30A/10A Fuses, XT60, 3m+3m 14AWG, 2m+2m 16AWG, 3m 22AWG, Wago)",
+      qty: 1, unit: 750, vendor: "Robocraze / Local", badge: "FIX" },
+    { id: "diode", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "20A Ideal Diode (Anti-Backflow Module) on Robot Charge Inlet (keeps Robot Pads at 0.0V!)",
+      qty: 1, unit: 220, vendor: "Robu.in / Amazon.in", badge: "FIX" },
+    { id: "dockkit", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "Zero-Volt Wall Dock Kit: 12V 30A Relay + Plunger Switch + Copper Busbar Strips + Spring Contacts",
+      qty: 1, unit: 800, vendor: "Local / Robu.in" },
+    { id: "petg_s1", stage: "stage1", cat: "Stage 1 — D. Base 3D-Printing Filament",
+      name: "PETG Filament (1 kg — prints ALL 10 Stage-1 PETG parts: BaseSaddle, Camera Post, 3 Pods, RearCorners, Battery/Laptop/Anti-Tip)",
+      qty: 1, unit: 1050, vendor: "Numakers / Wol3D / Amazon.in", badge: "FIX" },
+
+    // STAGE 2: PLUG-AND-PLAY MAST, Z-AXIS LIFT & DUAL SO-101 ARM EXTENSION (Buy Later!)
+    { id: "mast", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "MPS 4040H / Astro Heavy-Duty 4040 Mast (1.2 m pre-cut or 1.5 m -> 1 cut; drops into Stage-1 Mast BaseSaddle!)",
+      qty: 1, unit: 2050, vendor: "Precision Bearing House / Robokits", badge: "FIX" },
+    { id: "brace", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Splayed Rear Tetrahedron Braces (1× 1 m 2020 cut straight in half -> 2× 495 mm! Pins to Stage-1 RearCorners)",
+      qty: 1, unit: 420, vendor: "Robokits / Fastdep", badge: "FIX" },
+    { id: "ballast", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "2 kg Rear Counterweight Steel Plates (drop under battery in Stage 2 to balance dual SO-101 arms!)",
+      qty: 1, unit: 400, vendor: "Local Hardware / Sports", badge: "NEW" },
+    { id: "rail", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "MGN12H Linear Guide Rail (1,000 mm) + 1st Sliding Block", qty: 1, unit: 2705, vendor: "REES52" },
+    { id: "block2", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Extra MGN12H Sliding Carriage Block (rigid Dual-Block carriage — zero arm nod!)",
+      qty: 1, unit: 420, vendor: "Robu.in / REES52", badge: "NEW" },
+    { id: "servo42c", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "MKS SERVO42C NEMA 17 Closed-Loop Stepper Motor + Integrated FOC Driver", qty: 1, unit: 3499, vendor: "Amazon.in" },
+    { id: "t8", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "T8 Trapezoidal 4-Start Lead Screw (1,000 mm, 8 mm Lead / 2 mm Pitch)", qty: 1, unit: 529, vendor: "REES52" },
+    { id: "abnut", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "T8 Anti-Backlash Spring-Loaded Brass Nut (MUST match 8 mm Lead!)", qty: 1, unit: 175, vendor: "Mechblock.in" },
+    { id: "coupler", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "5 mm to 8 mm Jaw (Plum/Spider) Flexible Coupler", qty: 1, unit: 160, vendor: "Robu.in / Robokits", badge: "FIX" },
+    { id: "kfl08", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "KFL08 8 mm Pillow Block Flange Bearings (Top + Bottom) + 8 mm Shaft Collar", qty: 2, unit: 80, vendor: "Robokits India", badge: "FIX" },
+    { id: "hw_s2", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Stage-2 4040 Hardware Kit (18× 40-series M6 T-nuts, 25× 40-series M3 T-nuts, carriage M5/M3 bolts)",
+      qty: 1, unit: 550, vendor: "Robu.in / Fastdep", badge: "FIX" },
+    { id: "drag", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Open-Style Cable Drag Chain (15×20 mm, 1.0 m -> cut to 650 mm, bolts to Z = 580 mm Brace Collar)",
+      qty: 1, unit: 380, vendor: "Robu.in / Amazon.in", badge: "FIX" },
+    { id: "endstop", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Mechanical Micro Limit Switches (Wire Normally-Closed for Bottom Home & Top Stop)", qty: 2, unit: 30, vendor: "Robocraze / Local" },
+    { id: "armbuck", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: servo === "7.4v"
+        ? "12V–15V → 7.4V 20A High-Current Synchronous Buck Converter (bolts onto Stage-1 RearCorner_R!)"
+        : "12V–15V → 12.0V 15A Regulated Buck-Boost Converter (bolts onto Stage-1 RearCorner_R!)",
+      qty: 1, unit: servo === "7.4v" ? 650 : 850, vendor: "Robokits / Amazon.in", badge: "FIX" },
+    { id: "usbc_s2", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "3× 2.0 m Flex 90° USB-C Cables (L/R SO-101 + Phone through 650 mm Drag Chain)", qty: 1, unit: 1200, vendor: "Amazon.in", badge: "FIX" },
+    { id: "wire_s2", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Stage-2 Mast Wire Extension (2m+2m 14AWG Arm Trunk, 1m+1m 16AWG pigtails, 2m STP, 2× Wago 221-413)",
+      qty: 1, unit: 400, vendor: "Robocraze / Local" },
+    { id: "petg_s2", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "PETG Filament (1 kg — prints Stage-2 Brace Collar, NEMA 17 & KFL08 Saddles, 3-Piece Carriage)",
+      qty: 1, unit: 1050, vendor: "Numakers / Wol3D / Amazon.in" },
+    { id: "tpu", stage: "stage2", cat: "Stage 2 Add-On — E. 1.2 m 4040 Mast, Z-Lift & Dual SO-101 Extension",
+      name: "Numakers TPU 95A Filament (1 kg — Soft Non-Slip SO-101 Gripper Finger Pads)", qty: 1, unit: 1120, vendor: "Zee3D" }
+  ];
+
+  let items = allItems.filter(it => stage === "full" || it.stage === stage);
+
+  if (lidar === "lidar" && (stage === "stage1" || stage === "full")) {
+    const idx = items.findIndex(i => i.id === "dockcam");
+    items.splice(idx + 1, 0, {
+      id: "ld19", stage: "stage1", cat: "Stage 1 — B. Localization, Nav2 Sensors & Onboard Laptop Link",
+      name: "LD19 / RPLIDAR C1 360° 2D ToF LiDAR (USB plug-and-play — dark-room & marble-floor proof Nav2 SLAM!)",
+      qty: 1, unit: 4950, vendor: "Robu.in / Robokits", badge: "OPT"
+    });
+  }
+  if (laptop === "weak" && (stage === "stage1" || stage === "full")) {
+    items.push({
+      id: "buck19v", stage: "stage1", cat: "Stage 1 — C. Battery Power & Dual-Side Zero-Volt Auto-Dock",
+      name: "G-energy 9–40V → 19V 10A (190W) IP68 DC Buck-Boost Converter (verify laptop Smart-ID pin!)",
+      qty: 1, unit: 2999, vendor: "Roboway.in", badge: "OPT"
+    });
+  }
+  if (bench === "yes" && (stage === "stage1" || stage === "full")) {
+    items.push({
+      id: "smps", stage: "stage1", cat: "Stage 1 — D. Base 3D-Printing Filament",
+      name: "12V 20A Metal SMPS Bench Power Supply (safe desk calibration without draining battery)",
+      qty: 1, unit: 950, vendor: "Robu.in / Amazon.in", badge: "OPT"
+    });
+  }
+  return items;
+}
+
+const STORAGE_BOM = "ramu_bom_checked_v1";
+let checkedBom = safeGetStorage(STORAGE_BOM, {});
+
+function renderBom() {
+  const items = getBomItems();
+  const tbody = document.getElementById("bomBody");
+  tbody.innerHTML = "";
+  let lastCat = "";
+  let total = 0, remaining = 0;
+
+  items.forEach(item => {
+    if (item.cat !== lastCat) {
+      lastCat = item.cat;
+      const cr = document.createElement("tr");
+      cr.className = "cat-row";
+      cr.innerHTML = `<td colspan="6">${item.cat}</td>`;
+      tbody.appendChild(cr);
+    }
+    const lineTotal = item.qty * item.unit;
+    total += lineTotal;
+    const isChecked = !!checkedBom[item.id];
+    if (!isChecked) remaining += lineTotal;
+
+    let badgeHtml = "";
+    if (item.badge === "FIX") badgeHtml = `<span class="badge b-fix">REVIEW FIX</span>`;
+    else if (item.badge === "NEW") badgeHtml = `<span class="badge b-new">UPGRADE</span>`;
+    else if (item.badge === "OPT" || item.badge === "HEAVY") badgeHtml = `<span class="badge b-opt">${item.badge}</span>`;
+
+    const tr = document.createElement("tr");
+    if (isChecked) tr.className = "checked-row";
+    tr.innerHTML = `
+      <td><input type="checkbox" ${isChecked ? "checked" : ""} data-id="${item.id}" style="width:16px;height:16px;accent-color:var(--green);cursor:pointer"/></td>
+      <td>${item.name}${badgeHtml}</td>
+      <td class="num">${item.qty}</td>
+      <td class="num">₹${item.unit.toLocaleString("en-IN")}</td>
+      <td class="num" style="font-weight:700">₹${lineTotal.toLocaleString("en-IN")}</td>
+      <td style="color:var(--text-muted)">${item.vendor}</td>
+    `;
+    tr.querySelector("input").onchange = e => {
+      checkedBom[item.id] = e.target.checked;
+      safeSetStorage(STORAGE_BOM, checkedBom);
+      renderBom();
+    };
+    tbody.appendChild(tr);
+  });
+
+  const shipTotal = Math.round((total * 1.06) / 100) * 100;
+  document.getElementById("bomTotal").textContent = "₹" + total.toLocaleString("en-IN");
+  document.getElementById("hero-bom-total").textContent = "₹" + total.toLocaleString("en-IN");
+  document.getElementById("bomShipTotal").textContent = "~₹" + shipTotal.toLocaleString("en-IN");
+  document.getElementById("bomRemaining").textContent = "₹" + remaining.toLocaleString("en-IN");
+}
+
+["cfgStage", "cfgLidar", "cfgServo", "cfgDrive", "cfgLaptop", "cfgBench"].forEach(id => {
+  document.getElementById(id).onchange = renderBom;
+});
+
+// ==================== 7. PRE-ORDER CHECKLIST ====================
+const CHECKS = [
+  "Read the exact voltage label on your existing Feetech STS3215 SO-101 servos (7.4V vs. 12V) and select the matching regulated buck converter.",
+  "Confirm the LiFePO4 battery listing specifies TRUE 153.6 Wh (12Ah actual, ~1.4–1.6 kg, NOT 12Ah PbEq) and Common-Port simultaneous charge/discharge BMS.",
+  "Check your EasyMech 100 mm omni wheel bolt pattern (47.5 mm PCD vs 35 mm PCD) matches the 6 mm coupling hubs BEFORE ordering.",
+  "Confirm the 1,000 mm T8 lead screw AND the anti-backlash brass nut are BOTH 4-start (8 mm lead, 2 mm pitch) — a 2 mm-lead nut will NOT thread onto an 8 mm-lead screw!",
+  "Confirm your M3 T-nuts are specifically 40-series (8 mm wide slot for 4040 extrusion), NOT standard 2020/2040 M3 T-nuts.",
+  "Check your old Linux laptop's battery health (~60 min on light CPU?) and inspect its barrel plug (2-pin vs 3-pin Dell/HP Smart-ID) before ordering the optional 19V converter.",
+  "Verify your Android phone runs Android 12+ (for native scrcpy camera mode) or install IP Webcam / DroidCam if older; confirm USB-C cable supports 480 Mbps data (not charge-only).",
+  "Measure your actual kitchen counter height (typically 810–915 mm) and doorway/hallway clearance (500 mm base passes standard 750–900 mm Indian doors easily)."
+];
+
+const STORAGE_CHK = "ramu_preorder_chk_v1";
+let savedChk = safeGetStorage(STORAGE_CHK, {});
+const chkCont = document.getElementById("checklistContainer");
+
+function renderChecklist() {
+  chkCont.innerHTML = "";
+  CHECKS.forEach((text, idx) => {
+    const done = !!savedChk[idx];
+    const row = document.createElement("label");
+    row.className = "check-item" + (done ? " done" : "");
+    row.innerHTML = `<input type="checkbox" ${done ? "checked" : ""}/><span>${text}</span>`;
+    row.querySelector("input").onchange = e => {
+      savedChk[idx] = e.target.checked;
+      safeSetStorage(STORAGE_CHK, savedChk);
+      renderChecklist();
+    };
+    chkCont.appendChild(row);
+  });
+}
+
+// Initial render
+selectHotspot("arms", true);
+renderBom();
+renderChecklist();
+syncControls();
+</script>
+</body>
+</html>

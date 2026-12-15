@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Understanding ROS 2 Through Ramu — Interactive Architecture &amp; Concept Guide</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --card: #121a2b;
+    --card2: #182338;
+    --border: #253452;
+    --border-hi: #3a5280;
+    --text: #e6eefc;
+    --muted: #93a7cc;
+    --blue: #38bdf8;
+    --indigo: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.62;
+    font-size: 14.8px;
+    background-image:
+      radial-gradient(circle at 12% 6%, rgba(56,189,248,0.09), transparent 34%),
+      radial-gradient(circle at 88% 14%, rgba(129,140,248,0.08), transparent 38%);
+  }
+  .topnav {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(11, 16, 27, 0.90); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border); padding: 10px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15.5px; }
+  .badge {
+    background: linear-gradient(135deg, var(--blue), var(--indigo));
+    color: #06101f; font-weight: 800; padding: 3px 9px; border-radius: 6px; font-size: 11.5px;
+  }
+  .nav-links { display: flex; gap: 6px; flex-wrap: wrap; }
+  .nav-links a {
+    color: var(--muted); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 13px; font-weight: 600;
+  }
+  .nav-links a:hover { color: var(--text); background: var(--card2); }
+
+  .container { max-width: 1220px; margin: 0 auto; padding: 28px 22px 80px; }
+  section { margin-bottom: 42px; scroll-margin-top: 72px; }
+
+  .hero {
+    background: linear-gradient(145deg, rgba(18,26,43,0.96), rgba(24,35,56,0.92));
+    border: 1px solid var(--border); border-radius: 16px; padding: 28px 30px; margin-bottom: 32px;
+  }
+  .hero h1 { font-size: 27px; font-weight: 800; margin-bottom: 8px; letter-spacing: -0.3px; }
+  .hero p { color: var(--muted); max-width: 900px; font-size: 15px; }
+
+  .sec-head {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 18px;
+  }
+  .sec-head h2 { font-size: 20px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  .sec-num {
+    font-family: var(--mono); font-size: 12px; padding: 2px 8px; border-radius: 5px;
+    background: rgba(56,189,248,0.14); color: var(--blue); border: 1px solid rgba(56,189,248,0.35);
+  }
+  .sec-sub { color: var(--muted); font-size: 13px; }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 15px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 13px; padding: 18px 20px;
+  }
+  .card h3 { font-size: 16px; margin-bottom: 7px; color: var(--text); }
+  .card p { font-size: 13.6px; color: var(--muted); margin-bottom: 10px; }
+  .card ul { padding-left: 18px; font-size: 13.4px; color: var(--muted); }
+  .card li { margin-bottom: 5px; }
+
+  .callout {
+    border-radius: 10px; padding: 13px 16px; font-size: 13.5px; margin-top: 10px;
+    border: 1px solid rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); color: #dbeafe;
+  }
+  .callout.green { border-color: rgba(52,211,153,0.35); background: rgba(52,211,153,0.08); color: #d1fae5; }
+  .callout.red { border-color: rgba(248,113,113,0.38); background: rgba(248,113,113,0.09); color: #fee2e2; }
+  .callout.amber { border-color: rgba(251,191,36,0.35); background: rgba(251,191,36,0.08); color: #fef3c7; }
+
+  .mode-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+  .mode-btn {
+    background: var(--card2); color: var(--muted); border: 1px solid var(--border);
+    padding: 8px 15px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; transition: all 0.15s;
+  }
+  .mode-btn.active { background: rgba(52,211,153,0.16); color: var(--green); border-color: var(--green); }
+  .mode-btn.sim.active { background: rgba(56,189,248,0.16); color: var(--blue); border-color: var(--blue); }
+
+  .svg-box {
+    background: #080d17; border: 1px solid var(--border); border-radius: 12px; padding: 14px; overflow-x: auto;
+  }
+  .svg-box svg { width: 100%; min-width: 780px; height: auto; display: block; }
+
+  code {
+    font-family: var(--mono); font-size: 12.6px; background: rgba(15,23,42,0.85);
+    border: 1px solid var(--border); padding: 1px 5px; border-radius: 4px; color: #7dd3fc;
+  }
+  pre {
+    background: #080d17; border: 1px solid var(--border); border-radius: 9px;
+    padding: 12px 14px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; color: #cbd5e1; margin-top: 8px;
+  }
+  .pill-tag {
+    display: inline-block; font-family: var(--mono); font-size: 11px; font-weight: 700;
+    padding: 2px 7px; border-radius: 4px; margin-bottom: 6px;
+  }
+  .p-blue { background: rgba(56,189,248,0.16); color: var(--blue); }
+  .p-green { background: rgba(52,211,153,0.16); color: var(--green); }
+  .p-amber { background: rgba(251,191,36,0.16); color: var(--amber); }
+  .p-indigo { background: rgba(129,140,248,0.16); color: var(--indigo); }
+  .p-red { background: rgba(248,113,113,0.16); color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.3px; }
+  th {
+    background: var(--card2); color: var(--muted); text-align: left; padding: 9px 12px;
+    font-size: 11.2px; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid var(--border);
+  }
+  td { padding: 9px 12px; border-bottom: 1px solid rgba(37,52,82,0.6); vertical-align: top; }
+  .table-wrap { border: 1px solid var(--border); border-radius: 11px; overflow-x: auto; background: var(--card); }
+</style>
+</head>
+<body>
+
+<nav class="topnav">
+  <div class="brand">
+    <span class="badge">ROS 2 FIRST-PRINCIPLES GUIDE</span>
+    <span>How Ramu Actually Thinks, Sees &amp; Navigates</span>
+  </div>
+  <div class="nav-links">
+    <a href="#big-picture">1. Sim vs Real</a>
+    <a href="#primitives">2. Nodes &amp; Topics</a>
+    <a href="#tf2">3. TF2 &amp; Red Errors</a>
+    <a href="#slam-nav2">4. SLAM &amp; Nav2</a>
+    <a href="#kinematics">5. Omni &amp; Dock Math</a>
+    <a href="#cheatsheet">6. CLI Cheat Sheet</a>
+  </div>
+</nav>
+
+<div class="container">
+
+  <div class="hero">
+    <h1>Understanding ROS 2 Through Ramu (No Black Boxes!)</h1>
+    <p>
+      Instead of one giant messy Python script trying to read sensors, draw maps, avoid chairs, and spin 3 motors at the same time,
+      <strong>ROS 2 (Robot Operating System 2)</strong> splits Ramu into small, independent programs (<strong>Nodes</strong>) that
+      talk over standardized channels (<strong>Topics, Services, Actions</strong>). Below is the exact mental model behind every file in <code>~/ramu_ws</code>.
+    </p>
+  </div>
+
+  <!-- SECTION 1: INTERACTIVE SIM VS REAL HARDWARE ARCHITECTURE -->
+  <section id="big-picture">
+    <div class="sec-head">
+      <h2><span class="sec-num">01</span> The Secret Superpower of ROS 2: Simulation Today &rarr; Real Hardware Tomorrow</h2>
+      <span class="sec-sub">Toggle below to see what changes when your Robu/Robokits packages arrive</span>
+    </div>
+
+    <div class="mode-bar">
+      <button id="btnSim" class="mode-btn sim active" onclick="setMode('sim')">Simulation Mode (Today — Gazebo on Server)</button>
+      <button id="btnReal" class="mode-btn" onclick="setMode('real')">Real Robot Mode (When Parts Arrive — ESP32-S3 + OnePlus Nord)</button>
+    </div>
+
+    <div class="svg-box">
+      <svg viewBox="0 0 1100 390" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+        <!-- Top: Brain on Linux Laptop -->
+        <rect x="20" y="14" width="1060" height="190" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
+        <text x="38" y="40" fill="#38bdf8" font-size="13.5" font-weight="800">UNCHANGED ROS 2 BRAIN (RUNS ON YOUR UBUNTU LAPTOP — 100% IDENTICAL IN SIM &amp; REAL!)</text>
+
+        <rect x="38" y="58" width="220" height="122" rx="9" fill="#182338" stroke="#818cf8" stroke-width="1.6"/>
+        <text x="148" y="82" text-anchor="middle" fill="#c7d2fe" font-size="13" font-weight="800">SLAM Toolbox</text>
+        <text x="148" y="102" text-anchor="middle" fill="#93a7cc" font-size="11.2">Reads /scan + /odom</text>
+        <text x="148" y="120" text-anchor="middle" fill="#93a7cc" font-size="11.2">Builds 2D apartment /map</text>
+        <text x="148" y="138" text-anchor="middle" fill="#34d399" font-size="11.2" font-weight="700">Publishes TF: map &rarr; odom</text>
+        <text x="148" y="158" text-anchor="middle" fill="#93a7cc" font-size="10.5">(Fixes wheel drift!)</text>
+
+        <rect x="290" y="58" width="265" height="122" rx="9" fill="#182338" stroke="#34d399" stroke-width="1.6"/>
+        <text x="422" y="82" text-anchor="middle" fill="#34d399" font-size="13" font-weight="800">Nav2 Stack (Holonomic Omni)</text>
+        <text x="422" y="102" text-anchor="middle" fill="#93a7cc" font-size="11.2">Global A* Planner: draws /plan</text>
+        <text x="422" y="120" text-anchor="middle" fill="#93a7cc" font-size="11.2">Costmaps: 38 cm safety bubble</text>
+        <text x="422" y="138" text-anchor="middle" fill="#93a7cc" font-size="11.2">DWB Omni Controller (vx, vy, wz)</text>
+        <text x="422" y="158" text-anchor="middle" fill="#fbbf24" font-size="11.2" font-weight="700">Publishes: /cmd_vel</text>
+
+        <rect x="587" y="58" width="225" height="122" rx="9" fill="#182338" stroke="#fbbf24" stroke-width="1.6"/>
+        <text x="699" y="82" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="800">Auto-Dock Node</text>
+        <text x="699" y="102" text-anchor="middle" fill="#93a7cc" font-size="11.2">Service: /ramu/start_dock</text>
+        <text x="699" y="120" text-anchor="middle" fill="#93a7cc" font-size="11.2">1. Approach pre-dock point</text>
+        <text x="699" y="138" text-anchor="middle" fill="#93a7cc" font-size="11.2">2. Face ArUco &rarr; Spin 180&deg;</text>
+        <text x="699" y="158" text-anchor="middle" fill="#34d399" font-size="11.2" font-weight="700">3. Back in &rarr; 14.6V 5A Charge</text>
+
+        <rect x="844" y="58" width="218" height="122" rx="9" fill="#182338" stroke="#38bdf8" stroke-width="1.6"/>
+        <text x="953" y="82" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="800">RViz2 (In Your Browser)</text>
+        <text x="953" y="102" text-anchor="middle" fill="#93a7cc" font-size="11.2">3D X-ray view of ROS 2</text>
+        <text x="953" y="120" text-anchor="middle" fill="#93a7cc" font-size="11.2">Shows URDF, TF, /map, /scan</text>
+        <text x="953" y="138" text-anchor="middle" fill="#93a7cc" font-size="11.2">Shows /plan &amp; Camera</text>
+        <text x="953" y="158" text-anchor="middle" fill="#38bdf8" font-size="11.2" font-weight="700">You click "Nav2 Goal" here!</text>
+
+        <!-- Topic Bus Divider -->
+        <rect x="20" y="220" width="1060" height="36" rx="8" fill="#141e33" stroke="#3a5280" stroke-dasharray="5 4"/>
+        <text x="550" y="243" text-anchor="middle" fill="#e6eefc" font-size="12.5" font-weight="800">STANDARD ROS 2 TOPIC CONTRACT:   &uarr; /odom, /tf, /scan, /imu/data, /camera/image_raw    |    &darr; /cmd_vel (vx, vy, wz)</text>
+
+        <!-- Bottom: Swappable Physical / Simulated Layer -->
+        <rect id="botBox" x="20" y="272" width="1060" height="104" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>
+        <text id="botTitle" x="40" y="300" fill="#38bdf8" font-size="14" font-weight="800">SIMULATION DRIVER (TODAY): Gazebo Physics Engine (indian_apartment.world)</text>
+        <text id="botLine1" x="40" y="326" fill="#cbd5e1" font-size="12.5">&bull; Simulates 6.2 kg Ramu base, walls, coffee table, kitchen counter &amp; wall dock in real time.</text>
+        <text id="botLine2" x="40" y="348" fill="#cbd5e1" font-size="12.5">&bull; Gazebo plugins fake the 3-wheel omni drive (/odom + /cmd_vel), MPU-6050 (/imu/data), OnePlus Nord (/camera/image_raw), and /scan.</text>
+      </svg>
+    </div>
+    <div id="modeNote" class="callout">
+      <strong>Key Insight:</strong> Because both Gazebo and your real ESP32-S3 speak the <em>exact same</em> ROS 2 topic names (<code>/odom</code>, <code>/cmd_vel</code>, <code>/scan</code>, <code>/imu/data</code>), everything we test and tune in Gazebo transfers straight to your real robot!
+    </div>
+  </section>
+
+  <!-- SECTION 2: THE 4 BUILDING BLOCKS OF ROS 2 -->
+  <section id="primitives">
+    <div class="sec-head">
+      <h2><span class="sec-num">02</span> The 4 Building Blocks of ROS 2</h2>
+      <span class="sec-sub">Every single thing happening in your terminal is one of these 4 primitives</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <span class="pill-tag p-blue">1. NODE</span>
+        <h3>An Independent Program With One Job</h3>
+        <p>Instead of one monolith, Ramu runs ~10 small nodes simultaneously:</p>
+        <ul>
+          <li><code>robot_state_publisher</code> — reads your URDF and broadcasts where every wheel &amp; sensor is bolted.</li>
+          <li><code>slam_toolbox</code> — builds the 2D apartment map.</li>
+          <li><code>controller_server</code> (Nav2) — steers Ramu smoothly along the planned path.</li>
+          <li><code>ramu_auto_dock</code> — runs our 180&deg; spin-and-backup docking sequence.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <span class="pill-tag p-green">2. TOPIC (Pub / Sub Stream)</span>
+        <h3>Continuous Radio Channels</h3>
+        <p>Nodes broadcast continuous streams without caring who is listening:</p>
+        <ul>
+          <li><code>/odom</code> (50 Hz) — "I moved +0.42 m forward, +0.01 m left, turned 12&deg;."</li>
+          <li><code>/scan</code> (10 Hz) — 360 distance rays to surrounding walls &amp; furniture.</li>
+          <li><code>/imu/data</code> (100 Hz) — MPU-6050 gyro rotation rate &amp; acceleration.</li>
+          <li><code>/cmd_vel</code> (20 Hz) — Velocity command <code>(vx, vy, wz)</code> sent to motors.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <span class="pill-tag p-amber">3. SERVICE (Request &rarr; Reply)</span>
+        <h3>One-Shot Remote Function Call</h3>
+        <p>Used when you want a single command and a yes/no confirmation back:</p>
+        <ul>
+          <li><code>/ramu/start_dock</code> — You call it once; Ramu replies <em>"Auto-docking started"</em> and takes over <code>/cmd_vel</code> until docked.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <span class="pill-tag p-indigo">4. ACTION (Goal &rarr; Feedback &rarr; Result)</span>
+        <h3>Long-Running Mission With Live Progress</h3>
+        <p>Used for tasks that take 10–60 seconds and might need canceling or replanning:</p>
+        <ul>
+          <li><code>/navigate_to_pose</code> — When you click <strong>Nav2 Goal</strong> in RViz2, it sends a goal pose, streams live distance-remaining feedback, and reports Succeeded/Aborted.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: TF2 & WHY RVIZ2 SHOWED RED -->
+  <section id="tf2">
+    <div class="sec-head">
+      <h2><span class="sec-num">03</span> TF2 Coordinate Tree — And Why RViz2 Showed Red Earlier!</h2>
+      <span class="sec-sub">This is the #1 concept that separates ROS 2 pros from beginners</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Every Sensor Speaks in Its Own Local Coordinate Frame</h3>
+        <p>
+          When your front <code>VL53L0X</code> says <em>"obstacle 0.30 m ahead of me"</em>, Nav2 needs to know where that obstacle is
+          <strong>on the apartment map</strong>. <strong>TF2</strong> is a live chain of 3D transforms connecting every frame:
+        </p>
+        <pre>map                 &larr; Fixed apartment world (published by SLAM Toolbox)
+ └── odom           &larr; Smooth wheel-odometry world (published by Gazebo / ESP32)
+      └── base_footprint   &larr; Point on floor directly under Ramu's center
+           └── base_link   &larr; Center of 2020 chassis (Z = +100 mm)
+                ├── wheel_m1_fl / m2_fr / m3_rear  (R = 215 mm, 120&deg;)
+                ├── imu_link       (X = +130 mm)
+                ├── laser_link     (X = +65 mm, Z = +160 mm)
+                └── camera_link    (OnePlus Nord @ X = +132 mm, Z = +300 mm)</pre>
+      </div>
+
+      <div class="card">
+        <h3>Why RViz2 Showed Red &amp; Solid White Robot Earlier</h3>
+        <div class="callout red" style="margin-top:0; margin-bottom:10px;">
+          <strong>What actually happened in your screenshot:</strong> An old <code>gzserver</code> process was still holding port <code>11345</code>, so the new Gazebo exited and <strong>never published the <code>odom &rarr; base_footprint</code> transform</strong>!
+        </div>
+        <p>
+          Because RViz2's <strong>Global Fixed Frame</strong> was set to <code>map</code>, RViz2 tried to trace
+          <code>map &rarr; odom &rarr; base_footprint &rarr; base_link</code>. When <code>odom</code> was missing, the chain broke:
+        </p>
+        <ul>
+          <li><strong>Red Status on RobotModel &amp; solid white shape:</strong> RViz2 loaded Ramu's 3D URDF geometry, but couldn't place it in <code>map</code> coordinates (hence "No transform from base_link to map").</li>
+          <li><strong>Navigation: unknown:</strong> Nav2's costmap refused to activate until <code>odom &rarr; base_footprint</code> appeared.</li>
+          <li><strong>The Fix:</strong> Killing the stale <code>gzserver</code> cleanly restored the full TF chain &rarr; everything turns <strong>GREEN</strong>!</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: SLAM & NAV2 -->
+  <section id="slam-nav2">
+    <div class="sec-head">
+      <h2><span class="sec-num">04</span> How SLAM &amp; Nav2 Actually Drive Ramu Around Furniture</h2>
+      <span class="sec-sub">What every colored layer in RViz2 represents</span>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <span class="pill-tag p-indigo">GAZEBO vs RVIZ2</span>
+        <h3>Physics Simulator vs. X-Ray Goggles</h3>
+        <p>
+          <strong>Gazebo</strong> simulates physics (walls, gravity, collisions, fake laser rays).
+          <strong>RViz2</strong> has zero physics — it only draws what ROS 2 nodes believe!
+          That's why RViz2 works identically on the real robot in your living room too.
+        </p>
+      </div>
+
+      <div class="card">
+        <span class="pill-tag p-blue">SLAM TOOLBOX</span>
+        <h3>Mapping + Localization Simultaneously</h3>
+        <p>
+          White pixels = free floor, black pixels = walls/furniture, grey = unexplored.
+          As Ramu drives, <strong>SLAM Toolbox</strong> matches new <code>/scan</code> shapes against previous scans and
+          continuously adjusts <code>map &rarr; odom</code> to cancel out wheel slip!
+        </p>
+      </div>
+
+      <div class="card">
+        <span class="pill-tag p-green">NAV2 COSTMAPS &amp; PLANNER</span>
+        <h3>Safety Bubble + A* + Omni Strafing</h3>
+        <p>
+          The glowing cyan/pink halo around walls in RViz2 is the <strong>Inflation Layer (38 cm)</strong> — keeping Ramu's
+          <code>26 cm</code> radius safely off walls. <strong>NavFn (A*)</strong> draws the green global path, and
+          <strong>DWB</strong> generates smooth <code>(vx, vy, wz)</code> commands (including sideways omni strafing!).
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: OMNI KINEMATICS & AUTO-DOCK -->
+  <section id="kinematics">
+    <div class="sec-head">
+      <h2><span class="sec-num">05</span> The Exact Math Inside Your ESP32-S3 &amp; Auto-Dock Node</h2>
+      <span class="sec-sub">From ROS 2 /cmd_vel (vx, vy, wz) to 3 real RMCS-3070 motors</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>3-Wheel 120&deg; Holonomic Omni Inverse Kinematics</h3>
+        <p>
+          Nav2 only ever outputs 3 numbers: forward speed <code>vx</code>, sideways strafe <code>vy</code>, and spin <code>wz</code>.
+          Your ESP32-S3 converts them into individual wheel angular speeds (rad/s) for <code>M1 (+60&deg;)</code>, <code>M2 (-60&deg;)</code>, and <code>M3 (180&deg;)</code>:
+        </p>
+        <pre>R = 0.215 m  (wheel ring radius)   |   r = 0.050 m  (100mm omni wheel radius)
+
+w_i = ( -sin(theta_i)*vx  +  cos(theta_i)*vy  +  R*wz ) / r
+
+# Plugging in theta = +60 deg, -60 deg, 180 deg:
+w1 (Front-Left)  = ( -0.866*vx + 0.500*vy + 0.215*wz ) / 0.050
+w2 (Front-Right) = ( +0.866*vx + 0.500*vy + 0.215*wz ) / 0.050
+w3 (Rear)        = (  0.000*vx - 1.000*vy + 0.215*wz ) / 0.050</pre>
+        <div class="callout green">
+          <strong>Sanity check:</strong> Command pure sideways strafe (<code>vy &gt; 0</code>): M3 spins hard one way while M1 &amp; M2 spin at half speed the opposite way &rarr; Ramu glides pure sideways!
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>OnePlus Nord 180&deg; Auto-Docking State Machine</h3>
+        <p>In <code>scripts/auto_dock_node.py</code>, docking is a clean 4-step finite state machine:</p>
+        <ul>
+          <li><strong>1. APPROACH_PREDOCK:</strong> Uses holonomic <code>(vx, vy, wz)</code> to glide to a point <code>65 cm</code> straight in front of the wall dock.</li>
+          <li><strong>2. FACE_ARUCO:</strong> Turns forward-facing OnePlus Nord directly at the wall dock's ArUco marker to lock exact <code>(x, y, yaw)</code>.</li>
+          <li><strong>3. SPIN_180:</strong> Rotates exactly <code>180&deg;</code> in place (using `9,360 CPR` encoders + `MPU-6050` gyro) so the rear copper pads face the dock.</li>
+          <li><strong>4. BACK_IN &rarr; DOCKED:</strong> Backs straight at <code>0.10 m/s</code> into the V-funnel until the dual-interlock relay closes and <code>INA219</code> confirms <code>&gt; 1.5 A</code> charging!</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 6: HANDS-ON CLI CHEAT SHEET -->
+  <section id="cheatsheet">
+    <div class="sec-head">
+      <h2><span class="sec-num">06</span> 6 Essential ROS 2 Commands to Inspect Ramu Yourself</h2>
+      <span class="sec-sub">Run any of these on your Ubuntu ROS 2 server to see inside the live system</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Command</th><th>What It Shows You</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>ros2 node list</code></td><td>Lists every active ROS 2 program currently running (Gazebo, SLAM, Nav2, Auto-Dock).</td></tr>
+          <tr><td><code>ros2 topic list</code></td><td>Lists every live data channel (<code>/odom</code>, <code>/scan</code>, <code>/map</code>, <code>/cmd_vel</code>, <code>/imu/data</code>).</td></tr>
+          <tr><td><code>ros2 topic echo /odom --once</code></td><td>Prints one live odometry snapshot (Ramu's exact X, Y position and heading).</td></tr>
+          <tr><td><code>ros2 topic hz /scan</code></td><td>Checks how many times per second (Hz) the obstacle scanner is publishing.</td></tr>
+          <tr><td><code>ros2 service call /ramu/start_dock std_srvs/srv/Trigger</code></td><td>Triggers Ramu's 180&deg; spin-and-backup auto-docking sequence live!</td></tr>
+          <tr><td><code>bash ~/ramu_ws/start_web_sim.sh</code></td><td>Cleanly restarts Gazebo + SLAM + Nav2 + Browser RViz2 (port 6080) + Foxglove (port 8765).</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</div>
+
+<script>
+function setMode(mode) {
+  const isSim = mode === "sim";
+  document.getElementById("btnSim").classList.toggle("active", isSim);
+  document.getElementById("btnReal").classList.toggle("active", !isSim);
+  const box = document.getElementById("botBox");
+  const title = document.getElementById("botTitle");
+  const l1 = document.getElementById("botLine1");
+  const l2 = document.getElementById("botLine2");
+  const note = document.getElementById("modeNote");
+
+  if (isSim) {
+    box.setAttribute("stroke", "#38bdf8");
+    title.setAttribute("fill", "#38bdf8");
+    title.textContent = "SIMULATION DRIVER (TODAY): Gazebo Physics Engine (indian_apartment.world)";
+    l1.textContent = "• Simulates 6.2 kg Ramu base, walls, coffee table, kitchen counter & wall dock in real time.";
+    l2.textContent = "• Gazebo plugins fake the 3-wheel omni drive (/odom + /cmd_vel), MPU-6050 (/imu/data), OnePlus Nord (/camera/image_raw), and /scan.";
+    note.className = "callout";
+    note.innerHTML = "<strong>Simulation Mode:</strong> Zero hardware needed! Test Nav2 obstacle avoidance, SLAM mapping, and 180&deg; auto-docking logic while your Robu/Robokits packages ship.";
+  } else {
+    box.setAttribute("stroke", "#34d399");
+    title.setAttribute("fill", "#34d399");
+    title.textContent = "REAL HARDWARE DRIVER (WHEN PARTS ARRIVE): ESP32-S3 + OnePlus Nord over 5 GHz Wi-Fi";
+    l1.textContent = "• ESP32-S3 runs micro-ROS/UDP over Wi-Fi: reads 3x RMCS-3070 encoders (/odom), MPU-6050 (/imu/data), 6x VL53L0X + HC-SR04 + NC Bumper, drives 3x BTS7960.";
+    l2.textContent = "• OnePlus Nord streams 720p Wi-Fi video (/camera/image_raw) to Ubuntu laptop; ESP32-S3 enforces 300 ms Wi-Fi watchdog + onboard local E-stop braking!";
+    note.className = "callout green";
+    note.innerHTML = "<strong>Real Robot Mode:</strong> Notice the entire top ROS 2 Brain (SLAM Toolbox, Nav2, Auto-Dock, RViz2) stays <strong>100% UNCHANGED</strong> — we only swap Gazebo for the ESP32-S3 Wi-Fi bridge!";
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,261 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="ramu_stage1">
+
+  <!-- Exact Stage-1 Build123d CAD Parameters (meters) -->
+  <xacro:property name="wheel_radius" value="0.050"/>
+  <xacro:property name="wheel_width" value="0.036"/>
+  <xacro:property name="wheel_ring_r" value="0.215"/>
+
+  <material name="al_silver"><color rgba="0.76 0.79 0.83 1.0"/></material>
+  <material name="petg_orange"><color rgba="0.95 0.44 0.12 1.0"/></material>
+  <material name="pla_dark"><color rgba="0.20 0.24 0.30 1.0"/></material>
+  <material name="wheel_black"><color rgba="0.10 0.12 0.15 1.0"/></material>
+  <material name="batt_green"><color rgba="0.12 0.68 0.34 1.0"/></material>
+  <material name="phone_blue"><color rgba="0.16 0.60 0.95 1.0"/></material>
+  <material name="copper"><color rgba="0.82 0.44 0.20 1.0"/></material>
+  <material name="bumper_red"><color rgba="0.86 0.18 0.18 1.0"/></material>
+
+  <!-- Ground projection frame -->
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_to_base_link" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 0.100" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Main Chassis: Stacked 2020 Rails + Crossbars + 18Ah LiFePO4 + Camera Post -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.030 0 0.030" rpy="0 0 0"/>
+      <mass value="6.2"/>
+      <inertia ixx="0.14" ixy="0" ixz="0" iyy="0.14" iyz="0" izz="0.22"/>
+    </inertial>
+
+    <!-- Bottom 2020 Longitudinal Rails (440 mm, Y=+-90mm) -->
+    <visual>
+      <origin xyz="-0.005 0.090 0.0" rpy="0 0 0"/>
+      <geometry><box size="0.440 0.020 0.020"/></geometry>
+      <material name="al_silver"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.005 -0.090 0.0" rpy="0 0 0"/>
+      <geometry><box size="0.440 0.020 0.020"/></geometry>
+      <material name="al_silver"/>
+    </visual>
+
+    <!-- Stacked 2020 Crossbars (320 mm, Z=+20mm above rail center) -->
+    <visual>
+      <origin xyz="-0.215 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.020 0.320 0.020"/></geometry>
+      <material name="al_silver"/>
+    </visual>
+    <visual>
+      <origin xyz="0.035 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.020 0.320 0.020"/></geometry>
+      <material name="al_silver"/>
+    </visual>
+    <visual>
+      <origin xyz="0.095 0 0.020" rpy="0 0 0"/>
+      <geometry><box size="0.020 0.320 0.020"/></geometry>
+      <material name="al_silver"/>
+    </visual>
+
+    <!-- Center Open Carry Deck + Front Electronics Deck -->
+    <visual>
+      <origin xyz="0.055 0 0.013" rpy="0 0 0"/>
+      <geometry><box size="0.310 0.200 0.008"/></geometry>
+      <material name="pla_dark"/>
+    </visual>
+
+    <!-- 18Ah 4S3P LiFePO4 Battery (145x75x75 mm, Rear Bay X=-152mm) -->
+    <visual>
+      <origin xyz="-0.152 0 0.055" rpy="0 0 0"/>
+      <geometry><box size="0.075 0.145 0.075"/></geometry>
+      <material name="batt_green"/>
+    </visual>
+
+    <!-- PETG Mast BaseSaddle + Stage-1 Camera Post (X=+65mm, Z up to 360mm) -->
+    <visual>
+      <origin xyz="0.065 0 0.045" rpy="0 0 0"/>
+      <geometry><box size="0.080 0.180 0.050"/></geometry>
+      <material name="petg_orange"/>
+    </visual>
+    <visual>
+      <origin xyz="0.065 0 0.160" rpy="0 0 0"/>
+      <geometry><box size="0.044 0.044 0.200"/></geometry>
+      <material name="petg_orange"/>
+    </visual>
+
+    <!-- OnePlus Nord in Universal Clamp (X=+125mm, Z=310mm above base_link -> 410mm floor) -->
+    <visual>
+      <origin xyz="0.125 0 0.280" rpy="0 0 0"/>
+      <geometry><box size="0.012 0.075 0.158"/></geometry>
+      <material name="phone_blue"/>
+    </visual>
+
+    <!-- Rear Insulated Charge Pad Block + Twin Copper Plates (X=-242mm, 9.5mm proud of rear wheel!) -->
+    <visual>
+      <origin xyz="-0.234 0 0.021" rpy="0 0 0"/>
+      <geometry><box size="0.018 0.160 0.024"/></geometry>
+      <material name="petg_orange"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.244 0.040 0.021" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.035 0.018"/></geometry>
+      <material name="copper"/>
+    </visual>
+    <visual>
+      <origin xyz="-0.244 -0.040 0.021" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.035 0.018"/></geometry>
+      <material name="copper"/>
+    </visual>
+
+    <!-- Front Sensor Bay + Red Floating Safety Bumper Bar -->
+    <visual>
+      <origin xyz="0.228 0 0.000" rpy="0 0 0"/>
+      <geometry><box size="0.028 0.216 0.028"/></geometry>
+      <material name="petg_orange"/>
+    </visual>
+    <visual>
+      <origin xyz="0.250 0 -0.003" rpy="0 0 0"/>
+      <geometry><box size="0.008 0.208 0.022"/></geometry>
+      <material name="bumper_red"/>
+    </visual>
+
+    <!-- Clean Cylindrical Collision Envelope (Ø500mm base chassis Z=-0.098..+0.042 -> 100% BELOW laser_link @ Z=+0.160!) -->
+    <collision>
+      <origin xyz="0 0 -0.028" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.245" length="0.140"/></geometry>
+    </collision>
+  </link>
+
+  <!-- 3x 100mm Omni Wheels at 120 deg (M1 +60, M2 -60, M3 180 on R=215mm) -->
+  <xacro:macro name="omni_wheel" params="name deg">
+    <xacro:property name="rad" value="${deg * 3.14159265 / 180.0}"/>
+    <link name="wheel_${name}">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 1.5708 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+        <material name="wheel_black"/>
+      </visual>
+      <inertial>
+        <mass value="0.25"/>
+        <inertia ixx="0.0002" ixy="0" ixz="0" iyy="0.0002" iyz="0" izz="0.0003"/>
+      </inertial>
+    </link>
+    <joint name="joint_wheel_${name}" type="fixed">
+      <parent link="base_link"/>
+      <child link="wheel_${name}"/>
+      <origin xyz="${wheel_ring_r * cos(rad)} ${wheel_ring_r * sin(rad)} -0.050" rpy="0 0 ${rad}"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:omni_wheel name="m1_fl" deg="60"/>
+  <xacro:omni_wheel name="m2_fr" deg="-60"/>
+  <xacro:omni_wheel name="m3_rear" deg="180"/>
+
+  <!-- Sensor Links -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0.130 0 0.020" rpy="0 0 0"/>
+  </joint>
+
+  <link name="camera_link"/>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <origin xyz="0.132 0 0.300" rpy="0 0 0"/>
+  </joint>
+
+  <link name="laser_link"/>
+  <joint name="laser_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="laser_link"/>
+    <origin xyz="0.065 0 0.160" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Gazebo Colors & Friction (low friction for smooth planar omni motion) -->
+  <gazebo reference="base_link">
+    <mu1>0.01</mu1>
+    <mu2>0.01</mu2>
+  </gazebo>
+
+  <!-- 1. Holonomic 3-Wheel Omni Planar Move Plugin (vx, vy, wz -> /odom + TF) -->
+  <gazebo>
+    <plugin name="ramu_omni_drive" filename="libgazebo_ros_planar_move.so">
+      <ros>
+        <remapping>cmd_vel:=cmd_vel</remapping>
+        <remapping>odom:=odom</remapping>
+      </ros>
+      <update_rate>50</update_rate>
+      <publish_rate>50</publish_rate>
+      <publish_odom>true</publish_odom>
+      <publish_odom_tf>true</publish_odom_tf>
+      <odometry_frame>odom</odometry_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <covariance_x>0.0001</covariance_x>
+      <covariance_y>0.0001</covariance_y>
+      <covariance_yaw>0.001</covariance_yaw>
+    </plugin>
+  </gazebo>
+
+  <!-- 2. MPU-6050 IMU Sensor -->
+  <gazebo reference="imu_link">
+    <sensor name="mpu6050_imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>100</update_rate>
+      <plugin name="imu_plugin" filename="libgazebo_ros_imu_sensor.so">
+        <ros><remapping>~/out:=imu/data</remapping></ros>
+        <frame_name>imu_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <!-- 3. OnePlus Nord Forward RGB Camera -->
+  <gazebo reference="camera_link">
+    <sensor name="oneplus_nord_cam" type="camera">
+      <update_rate>20.0</update_rate>
+      <camera>
+        <horizontal_fov>1.22</horizontal_fov>
+        <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+        <clip><near>0.05</near><far>15.0</far></clip>
+      </camera>
+      <plugin name="camera_controller" filename="libgazebo_ros_camera.so">
+        <ros>
+          <remapping>image_raw:=camera/image_raw</remapping>
+          <remapping>camera_info:=camera/camera_info</remapping>
+        </ros>
+        <frame_name>camera_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <!-- 4. Base Obstacle / SLAM 2D Scanner (represents fused ToF + Vision/LiDAR depth scan for Nav2 & SLAM) -->
+  <gazebo reference="laser_link">
+    <sensor name="ramu_scan" type="ray">
+      <pose>0 0 0 0 0 0</pose>
+      <visualize>false</visualize>
+      <update_rate>10</update_rate>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>360</samples>
+            <resolution>1</resolution>
+            <min_angle>-3.14159</min_angle>
+            <max_angle>3.14159</max_angle>
+          </horizontal>
+        </scan>
+        <range><min>0.12</min><max>8.0</max><resolution>0.01</resolution></range>
+      </ray>
+      <plugin name="gazebo_ros_laser" filename="libgazebo_ros_ray_sensor.so">
+        <ros><remapping>~/out:=scan</remapping></ros>
+        <output_type>sensor_msgs/LaserScan</output_type>
+        <frame_name>laser_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+</robot>
