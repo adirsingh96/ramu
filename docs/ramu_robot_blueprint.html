@@ -1353,7 +1353,7 @@
             <tr><td><strong>PETG_RearCorner_L (E-Stop) &amp; R (Buck)</strong></td><td class="mono">4&times; M5 ea + M5 brace pin</td><td class="mono">X = &minus;215 (Y=&plusmn;125,&plusmn;150) + Rail outer Z=100</td><td>Locks RearXBar to Rails + Brace Foot Clevis + E-Stop/Buck carrier in 1 print!</td></tr>
             <tr><td><strong>PETG_Mast_BraceCollar_Drag</strong></td><td class="mono">4&times; M6 + 2&times; M5 pins</td><td class="mono">Slides on 4040 around Z = 550–610 mm</td><td>Slides freely to match your rough-cut ~495 mm braces + anchors Drag Chain!</td></tr>
             <tr><td><strong>PETG_Battery_Ballast_Tray</strong></td><td class="mono">4&times; M5&times;12 + T-nuts</td><td class="mono">Rail top Y = &plusmn;90 (X = &minus;190, &minus;115)</td><td>Sits low at Z = 110.2 mm; clears M3 motor by 35 mm &amp; braces by 120 mm</td></tr>
-            <tr><td><strong>PETG_Laptop_Cradle_Rail_L/R (65&deg; Open-Width)</strong></td><td class="mono">2&times; M5&times;12 ea</td><td class="mono">Inboard on Rail_L/R Y = &plusmn;90 (X = &minus;85, +10)</td><td>Fits ASUS TUF FX504 (384&times;262) &amp; FX505 (360&times;262) &mdash; open side ports &amp; rear GPU vents!</td></tr>
+            <tr><td><strong>No laptop cradle</strong></td><td class="mono">&mdash;</td><td class="mono">Rails at Y = &plusmn;90 stay clear</td><td>The ASUS TUF stays on the desk. Those PETG rails are not printed.</td></tr>
             <tr><td><strong>PETG_Front_AntiTip_Bridge &amp; PLA_Front_Deck</strong></td><td class="mono">4&times; M5 ea</td><td class="mono">Rail underside/top Y = &plusmn;90 (X = 120..205)</td><td>Replaces old FrontEnd 2020 bar + combines ESP32, BTS7960s &amp; USB Hub!</td></tr>
             <tr><td><strong>Z-Axis Saddles &amp; 3-Piece SO-101 Carriage</strong></td><td class="mono">M6 / M5 / M4 / M3</td><td class="mono">Inverted NEMA17 + KFL08 + exact Base_SO101 M5</td><td>Zero wrench clash; matches official <code>SO101_Assembly.step</code></td></tr>
           </tbody>
@@ -1378,7 +1378,7 @@
         </div>
         <div style="font-size:13px;color:var(--text-muted)">
           <p style="margin-bottom:6px"><strong style="color:var(--text)">3. Pinpoint Path Planning (ROS 2 Nav2):</strong> Click any destination on your home map in RViz2 &rarr; <strong>Nav2 SmacPlanner + holonomic MPPI controller</strong> plans smooth obstacle-free paths using full 3-wheel omni motion through tight doorways.</p>
-          <p style="margin-bottom:6px"><strong style="color:var(--text)">4. Low-Battery Auto-Docking (Zero Blind Spot):</strong> When LiFePO4 drops below <strong>12.4 V (~20% SoC)</strong>, Nav2 drives to <code>dock_approach</code> (1 m in front of dock). The dedicated <strong>Rear 720p USB Webcam</strong> (<code>PETG_Rear_DockCam_Mount</code>) tracks the 100 mm ArUco tag live while creeping backward at 0.04 m/s until <code>ACS712-20A</code> confirms &gt; 1.5 A charge current!</p>
+          <p style="margin-bottom:6px"><strong style="color:var(--text)">4. Low-Battery Auto-Docking (Zero Blind Spot):</strong> When LiFePO4 drops below <strong>12.4 V (~20% SoC)</strong>, Nav2 drives to <code>dock_approach</code> (1 m in front of dock). The OnePlus Nord on the front post locks the 100 mm ArUco tag, the base spins 180&deg;, then creeps backward at 0.10 m/s until <code>INA219</code> confirms &gt; 1.5 A charge current. There is no rear webcam.</p>
         </div>
       </div>
       <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.3);font-size:12.5px">

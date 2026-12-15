@@ -25,7 +25,7 @@
   - **Dock Side (`0.00V` when undocked):** `14.6V 5A` LiFePO4 charger → `L7812CV` (`12.0V` + `0.33 µF`/`0.1 µF` caps) → `MC-38` reed switch **IN SERIES** with recessed `OMRON SS-5GL` mechanical plunger (clicks `4 mm` *after* spring plungers compress = zero arcing!) → `12V 30A` relay → `2×` spring-loaded M6 brass dome bolts (`GND` projects `6 mm` longer for First-Mate / Last-Break).
 - **3D Printing Material Split (No Quality Compromise):**
   - **PETG (1 kg Numakers Pitch Black):** `Mast_BaseSaddle`, `3× MotorPods`, `2× RearCorners`, `Battery_Tray`, `Robot_ChargePad_Block`, `Stage1_Camera_Post`, `Dock_SpringPlunger`.
-  - **Existing PLA (user already owns 2 spools):** `Center_Floor_Tile`, `Front_Electronics_Deck`, `Phone_Clamp_Base`, `Phone_Clamp_Jaw`, `Front_Bumper_Bar`, `Front_Sensor_Bay`, `Side_ToF_Pods`, `Dock_Housing`.
+  - **Existing PLA (user already owns 2 spools):** `Center_Floor_Tile`, `Front_Electronics_Deck`, `Phone_Clamp_Base`, `Phone_Clamp_Jaw`, `Front_Bumper_Bar`, `Front_Sensor_Bay`, `Side_ToF_Pods`, `Dock_Housing`, `Dock_VFunnel_L/R`.
 
 ---
 
@@ -135,8 +135,7 @@ w3 (Rear        180°) = ( 0.000*vx - 1.000*vy + 0.215*wz) / 0.050
 ---
 
 ## 5. Exact Next Steps (Where We Left Off)
-1. **Clean Stage-1 STLs & Generate Zero-Volt Wall Dock STLs:**
-   - Remove now-unused `PETG_Laptop_Cradle_Rail_L/R` and `PETG_Rear_DockCam_Mount` from `cad/ramu_stage1_base.py` (off-board laptop + OnePlus Nord-only docking), shrink the magnet pocket in `PETG_Robot_ChargePad_Block` to `Ø8.4 × 3.5 mm` for the ordered `8×3 mm` N52 magnets, and generate printable **Zero-Volt Wall Dock STLs** (`PETG_Dock_SpringPlunger`, `PLA_Dock_Housing`, `PLA_Dock_VFunnel_L/R`) + a PLA-vs-PETG print guide so printing can start immediately.
+1. **DONE 2026-12-15 — Stage-1 print files.** `cad/ramu_stage1_base.py` no longer builds `PETG_Laptop_Cradle_Rail_L/R` or `PETG_Rear_DockCam_Mount`. Charge-pad magnet pocket is a blind `Ø8.4 × 3.5 mm` for the `8×3 mm` N52. New dock STLs: `PETG_Dock_SpringPlunger` (print 2; GND bolt set 6 mm longer), `PLA_Dock_Housing`, `PLA_Dock_VFunnel_L/R`. Sensor bay and side ToF pods export as PLA, matching the material split. Print list: `docs/stage1_print_guide.md`.
 2. **Stage-1 ESP32-S3 Wi-Fi Firmware (`firmware/ramu_esp32s3/`):**
    - Implement 3-wheel omni inverse kinematics + PID (`RMCS-3070` `9,360 CPR` via `PCNT`/interrupts), `TCA9548A` 8-channel I2C loop (`MPU-6050` + `6× VL53L0X` + `INA219` coulomb counter), `ACEBOTT HC-SR04`, `GPIO 42` NC bumper, **300 ms Wi-Fi watchdog**, and UDP/micro-ROS bridge to `<user>@<server-ip>`.
 3. **Real Hardware Integration on `<user>@<server-ip>`:**
