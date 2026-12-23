@@ -10,6 +10,22 @@ ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
 
+# Local toolchain download & Arduino build artifacts
+.tools/
+firmware/*/build/
+
+# Wi-Fi password for the ESP32. The example file is safe to commit.
+firmware/ramu_esp32s3/secrets.h
+
+# Slicer scratch & intermediate CAD preview outputs
+cad/print/pla/
+cad/print/result.json
+cad/print/*_views.png
+cad/print/*.svg
+cad/print/Tool_EStop_Riser.step
+cad/print/Tool_EStop_Riser.stl
+docs/result.json
+
 # OS / Editor junk
 .DS_Store
 Thumbs.db

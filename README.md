@@ -14,17 +14,26 @@ ramu/
 ├── LICENSE                                # MIT License
 ├── LLM.txt                                # Master architecture, BOM & pinout handoff for LLMs/contributors
 ├── docs/                                  # Interactive HTML guides (open directly in any browser)
+│   ├── ramu_assembly_guide.html          # Animated 3D Stage-1 mechanical assembly & T-nut guide
+│   ├── ramu_motor_power_guide.html       # Interactive 3D battery, E-Stop, BTS7960 & encoder wiring guide
+│   ├── ramu_stage1_plan.html             # Dated Stage-1 build plan
+│   ├── stage1_print_guide.md             # Bambu Lab P1S plate-by-plate print sequence
 │   ├── ramu_robot_blueprint.html         # Complete Stage 1 + Stage 2 mechanical & electrical blueprint
 │   ├── ramu_stage1_order_list.html       # Stage-1 BOM, India vendor links & Zero-Volt Dock schematic
 │   └── ramu_ros2_learning_guide.html     # First-principles ROS 2 guide (Sim vs Real, TF2, SLAM, Nav2, Omni math)
 ├── cad/                                   # Zero-license parametric CAD (Build123d / OpenCASCADE)
 │   ├── ramu_stage1_base.py               # Stage-1 autonomous base parametric CAD script
 │   ├── ramu_build123d.py                 # Stage-2 full assembly (mast + Z-lift + dual SO-101 arms)
-│   ├── ramu_stage1_structure.step        # Verified Stage-1 structural B-Rep (0 clashes, 25/25 solids)
+│   ├── ramu_stage1_structure.step        # Verified Stage-1 structural B-Rep (0 clashes, 22/22 solids)
 │   ├── ramu_stage1_full.step             # Full color Stage-1 base + dock visualization STEP
 │   ├── ramu_structure.step               # Verified Stage-2 structural B-Rep (0 clashes, 33/33 solids)
 │   ├── stl_stage1/                        # Ready-to-slice Stage-1 STLs (all <= 220x220 mm bed)
+│   ├── print/                             # Ready-to-print Bambu Lab P1S .3mf plates & printable tools
 │   └── stl/                               # Ready-to-slice Stage-2 STLs (all <= 220x220 mm bed)
+├── firmware/                              # ESP32-S3 (Edgehax S3-PRO N16R8) Arduino sketches
+│   ├── ramu_esp32s3/                     # Wi-Fi UDP heartbeat (copy secrets.h.example -> secrets.h)
+│   ├── ramu_i2c_scan/                    # TCA9548A 8-channel I2C sensor scanner (MPU-6050 + VL53L0X)
+│   └── ramu_motor_test/                  # Wireless Web UI + ArduinoOTA 3-wheel omni & encoder bench test
 └── ros2_ws/
     └── src/
         └── ramu_sim/                     # ROS 2 Humble Gazebo + SLAM Toolbox + Nav2 + Auto-Docking package
@@ -71,6 +80,16 @@ ros2 launch ramu_sim ramu_sim.launch.py
 ```bash
 ros2 service call /ramu/start_dock std_srvs/srv/Trigger
 ```
+
+### 3. Flash ESP32-S3 Firmware (USB Once, Then Wireless OTA)
+```bash
+cp firmware/ramu_esp32s3/secrets.h.example firmware/ramu_esp32s3/secrets.h
+# Edit firmware/ramu_esp32s3/secrets.h with your Wi-Fi SSID & password (gitignored)
+
+arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M \
+  --upload -p /dev/cu.usbmodem1101 firmware/ramu_motor_test
+```
+Once booted, open `http://ramu.local/` (or the board's LAN IP) for wireless omni teleop, live `4,680 CPR` encoder readouts, and `ArduinoOTA` wireless flashing.
 
 ---
 

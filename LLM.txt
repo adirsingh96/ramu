@@ -1,8 +1,8 @@
 # Ramu — Autonomous Dual-Arm Mobile Fetch Robot (LLM Master Context & Ordered BOM)
 
 > **Purpose:** Single source of truth for any AI assistant or engineer resuming work on **Ramu**.
-> **Last Updated:** 2026-12-15
-> **Current Status:** All Stage-1 online hardware orders **PLACED** (Robu.in + Robokits India + Amazon.in). Stage-1 **ROS 2 Humble + Gazebo + SLAM Toolbox + Nav2 + 180° Auto-Docking** simulation is **BUILT, DEPLOYED & 5/5 EDGE-TEST VERIFIED** on the Ubuntu 22.04 Server.
+> **Last Updated:** 2026-12-24
+> **Current Status:** **MILESTONE — Stage-1 chassis is driving untethered on battery with all 3 encoders & Wi-Fi OTA working!** (2026-12-24 01:20 IST). All Stage-1 PLA/PETG parts printed; upgraded `PLA_Front_Electronics_Deck` v2 (`2× 50×70 mm` perfboard bays + heatsink vent cutouts + zip-tie slots + rigid `GY-521` side ear with M3 through-holes) and `Tool_EStop_Riser_P1S.3mf` generated. Power bus wired via `18 AWG` XT60 Male pigtail + `15A` blue blade fuse + `LA38-11ZS` E-Stop (`NC`) + `30A` 6-way strip + `XL4015` dialed to `5.00 V` (powering ESP32-S3 via USB-A port; ESP32 `5V` pin feeds `TXS0108E VB` + 3× `RMCS-3071` encoders). `firmware/ramu_motor_test/ramu_motor_test.ino` running on `192.168.1.24` (`ArduinoOTA` + Web UI): all 6 holonomic omni directions verified on floor, all 3 quadrature encoders counting live via `TXS0108E`, first wireless Wi-Fi OTA flash passed. Next (Thu 24 Dec evening): print `Tool_EStop_Riser_P1S.3mf`, mount Front Deck v2 + rigid `GY-521`, wire remaining 5× `VL53L0X` + `HC-SR04` + bumper + `INA219`, and bring up full Stage-1 PID/odometry + Ubuntu ROS 2 bridge. Dock rods/hex nuts due Sat 26 Dec.
 > **Rule for Future LLMs:** Always update this file whenever major architectural, BOM, pinout, CAD, or software changes are made. Do **NOT** revert locked decisions below without explicit user approval.
 
 ---
@@ -18,14 +18,15 @@
 - **Off-Board Wi-Fi Compute Topology (NO Laptop on Robot!):**
   - **Brain Server:** **ASUS TUF Gaming (i5-8300H + GTX 1050 Ti, 7.6 GiB RAM, dead internal battery)** running headless **Ubuntu 22.04.5 LTS Server** on desk plugged into wall AC (`<user>@<server-ip>`, NVIDIA driver `535.x`, ROS 2 Humble).
   - **On-Robot Compute:** **ESP32-S3 N16R8** communicates over home Wi-Fi (micro-ROS / UDP @ 50 Hz) with the Ubuntu server. **MANDATORY SAFETY:** ESP32-S3 enforces a **300 ms Wi-Fi watchdog** + **onboard local reflexes** (NC bumper, cliff ToF, close obstacle braking) so a Wi-Fi drop NEVER causes a runaway robot.
-  - **On-Robot Vision:** **OnePlus Nord** (`73.3 × 158.3 × 8.2 mm`) mounted forward (`+X`) in the universal 2-piece sliding clamp (`64–88 mm` wide, `7–15 mm` thick), streaming `720p @ 30 FPS` + IMU over 5 GHz Wi-Fi while staying continuously charged via the dedicated `XY-3606` `9–36V → 5.2V 5A` USB-A buck.
+  - **On-Robot Vision:** **OnePlus Nord** (`73.3 × 158.3 × 8.2 mm`) mounted forward (`+X`) in the 2-piece sliding clamp. The printed slot opens about `50–80 mm`, so the Nord fits with a thin case; it does not reach `88 mm`. Pocket depth is `16 mm` (`7–15 mm` phones). Streams `720p @ 30 FPS` + IMU over 5 GHz Wi-Fi while staying charged from the `XY-3606` `9–36V → 5.2V 5A` USB-A buck.
 - **Auto-Docking (Zero-Volt Dual-Interlock, OnePlus Nord Only — No Rear Webcam):**
-  - Robot approaches dock facing forward (`OnePlus Nord` locks onto `100 mm` ArUco target) → spins **180° in place** (`9,360 CPR` encoders + `MPU-6050` gyro) → backs slowly (`0.10 m/s`) into V-funnel guides until rear copper plates mate with spring-loaded brass dome plungers and `INA219` detects `> 1.5 A` charging.
+  - Robot approaches dock facing forward (`OnePlus Nord` locks onto the slide-in `45 mm` `DICT_4X4_50` ID `0` multicolor `PLA_Dock_ArUco_Tile` in `PLA_Dock_Housing`) → spins **180° in place** (`4,680 CPR` encoders + `MPU-6050` gyro) → backs slowly (`0.10 m/s`) into V-funnel guides until rear copper plates mate with spring-loaded brass dome plungers and `INA219` detects `> 1.5 A` charging.
   - **Robot Side (`0.00V` exposed pads):** Insulated `PETG_Robot_ChargePad_Block` (`X = -242.5 mm`, **`9.5 mm` proud of rear omni wheel** at `X = -233 mm`) holds `2× 35×18×1.0 mm` copper plates (`±12 mm` tolerance) + center `8×3 mm` N52 magnet → `15A` Ideal Diode (`1794065`) → `10A` inline blade fuse → `5.5×2.1 mm` DC male plug → `18Ah` battery's dedicated Charge Port.
   - **Dock Side (`0.00V` when undocked):** `14.6V 5A` LiFePO4 charger → `L7812CV` (`12.0V` + `0.33 µF`/`0.1 µF` caps) → `MC-38` reed switch **IN SERIES** with recessed `OMRON SS-5GL` mechanical plunger (clicks `4 mm` *after* spring plungers compress = zero arcing!) → `12V 30A` relay → `2×` spring-loaded M6 brass dome bolts (`GND` projects `6 mm` longer for First-Mate / Last-Break).
 - **3D Printing Material Split (No Quality Compromise):**
   - **PETG (1 kg Numakers Pitch Black):** `Mast_BaseSaddle`, `3× MotorPods`, `2× RearCorners`, `Battery_Tray`, `Robot_ChargePad_Block`, `Stage1_Camera_Post`, `Dock_SpringPlunger`.
-  - **Existing PLA (user already owns 2 spools):** `Center_Floor_Tile`, `Front_Electronics_Deck`, `Phone_Clamp_Base`, `Phone_Clamp_Jaw`, `Front_Bumper_Bar`, `Front_Sensor_Bay`, `Side_ToF_Pods`, `Dock_Housing`, `Dock_VFunnel_L/R`.
+  - **Existing PLA (user already owns 2 spools):** `Center_Floor_Tile`, `Front_Electronics_Deck`, `Phone_Clamp_Base`, `Phone_Clamp_Jaw`, `Front_Bumper_Bar`, `Front_Sensor_Bay`, `Side_ToF_Pods`, `Dock_Housing`, `Dock_RearBay`, `Dock_ArUco_Tile`, `Dock_VFunnel_L/R`.
+  - **Inside-corner braces:** loaded joints have a `1.2 mm` 45° chamfer (saddle webs, camera-post flange and phone boss, rear corners, battery-tray walls, charge-block fin, motor-pod ribs, bumper towers, sensor-bay ears, deck pads, funnel tabs, charger-shelf lips). Outside edges are unchanged. Left sharp on purpose: spring-plunger bore and nut, dock wheel arch / switch pocket / shelf-nut pockets, phone-jaw face, side-pod recess, and the `4 mm` floor tile. The printed phone clamp can stay; its base STL has the braces if it is ever reprinted.
 
 ---
 
@@ -39,8 +40,8 @@
 | Drivetrain | Double BTS7960 43A H-Bridge Motor Driver (IBT-2) | `456144` | 3 | 903 | **Wire logic `VCC` to `3.3V` (NOT 5V)!** |
 | Frame | EasyMech 1000mm 20x20 4 T-Slot Aluminium Extrusion (Silver) | `844720` | 2 | 918 | Cut into `2× 440 mm` + `3× 320 mm` (4 cuts) |
 | Frame | EasyMech Sliding M5 T-Nut for 20x20 (10 Pcs) | `886062` | 5 | 1,445 | 50 pcs total (`38+2` used in Stage 1) |
-| Power | Pro-Range IFR 32650 12.8V 18000mAh (18Ah) 3C 4S3P LiFePO4 w/ BMS | `1359710` | 1 | 4,449 | `145×75 mm`, `2.02 kg`, passive BMS, `XT60` discharge + `DC Jack` charge |
-| Power | 4S LiFePO4 14.6V 5A Battery Charger w/ XT60 | `1569097` | 1 | 1,979 | CC/CV auto-cutoff, mounts in wall dock |
+| Power | Pro-Range IFR 32650 12.8V 18000mAh (18Ah) 3C 4S3P LiFePO4 w/ BMS | `1359710` | 1 | 4,449 | `145×75×115 mm`, `2.02 kg`, passive BMS, `XT60` discharge + `DC Jack` charge. Tray cavity is `156×101 mm`; the `145 mm` side runs along Y. |
+| Power | 4S LiFePO4 14.6V 5A Battery Charger w/ XT60 | `1569097` | 1 | 1,979 | `145×96×70 mm` brick, sits horizontally inside the lower vented chamber of `PLA_Dock_RearBay` (directly behind `PLA_Dock_Housing`), AC cord exits left or right. |
 | Power | 15A Ideal Diode Anti-Backflow Module | `1794065` | 1 | 354 | Keeps robot copper pads at `0.00V` |
 | Power | XL4015 5A 75W Buck Converter w/ Digital Voltmeter | `975734` | 1 | 249 | **Dial to `5.05V` with multimeter BEFORE connecting ESP32-S3!** |
 | Power | XY-3606 9–36V → 5.2V 5A Synchronous Buck w/ USB-A Fast-Charge | `975683` | 1 | 125 | Dedicated OnePlus Nord charger (screw terminals + USB-A female) |
@@ -62,30 +63,39 @@
 | Fasteners | EasyMech M5×12 Bolt+Nut (12pc) | `56352` | 3 | 240 | 36 pcs |
 | Fasteners | EasyMech SS304 M5×16 Allen Bolt (25pc) | `R207792` | 1 | 99 | 25 pcs |
 | Fasteners | EasyMech M5×20 Bolt+Nut (12pc) | `56361` | 1 | 117 | 12 pcs (for `16 mm` thick `Robot_ChargePad_Block`) |
-| Fasteners | 100-pc M3×6/8/10/12 12.9 Grade Allen Bolt Kit | `1295634` | 1 | 359 | **Use `M3×6` or `M3×8` ONLY on `RMCS-3070` motors!** |
+| Fasteners | 100-pc M3×6/8/10/12 12.9 Grade Allen Bolt Kit | `1295634` | 1 | 359 | **Use `M3×6` or `M3×8` ONLY on `RMCS-3071` motors!** |
 | Fasteners | EasyMech M4×16 Bolt+Nut Set (20pc) | `56034` | 1 | 43 | `12×` for 3× Hub↔Omni Wheel + `8×` for Phone Clamp |
 | Fasteners | EasyMech M6×50 Allen Screw | `R265605` | 1 | 79 | Locks `Stage1_Camera_Post` in `Mast_BaseSaddle` |
 | Jumpers | Female-to-Female 40-pin 30cm Dupont Jumpers | `31321` | 1 | 66 | Sensor & BTS7960 logic wiring |
 | Jumpers | Male-to-Female 40-pin 30cm Dupont Jumpers | `31328` | 1 | 71 | Perfboard & sensor wiring |
 
-### B. Robokits India — **ORDERED** (`₹3,823.20` Incl. 18% GST)
-- **3× `RMCS-3070` DC 12V 100 RPM Johnson Quad Encoder Motor** (`6 mm` off-center shaft `30 mm` long, `Ø37 mm` `37GB` gearbox, `6× M3` on `Ø31 mm` PCD, `7 mm` eccentric offset, `87 mm` body length, `27 kg·cm` holding torque, **`9,360 CPR` output shaft**, **`+5V` quadrature encoder**: `Blue=5V, Green=GND, Yellow=A, White=B`). *(File small flat on `6 mm` shaft under hub grub screw!)*
+### B. Robokits India — **DELIVERED 2026-12-19** (`₹3,823.20` Incl. 18% GST)
+- **3× `RMCS-3071` DC 12V 200 RPM Johnson Quad Encoder Motor** *(switched from out-of-stock 100 RPM `RMCS-3070`)* (`6 mm` off-center shaft `30 mm` long + `Ø12 × 6.8 mm` boss, `Ø37 mm` `37GB` gearbox, `6× M3` on `Ø31 mm` PCD, `84.5 mm` body length, `13.6 kg·cm` stall / `6.5 kg·cm` rated torque, **`4,680 CPR` output shaft**, **`+5V` quadrature encoder**). **Physically verified cap pinout (2026-12-22):** `Red = M+`, `Black = M-`, `Green = GND (Encoder)`, `Blue = VCC (+5V Encoder)`, `Yellow = Ch A`, `White = Ch B`. *(File small flat on `6 mm` shaft under hub grub screw!)*
 
-### C. Amazon.in — **ORDERED** (`₹1,866.00` Prime)
-1. **Numakers PETG 1.75 mm Filament — 1 kg (Pitch Black)** (`B0BFKLC9D3`, ₹849)
-2. **VITSZEE 99.9% Pure Copper Sheet `150 × 50 × 1.0 mm`** (`B0CRPGW19Y`, ₹359) — cut two `35 × 18 mm` robot charge plates
-3. **Magnetastico N52 Neodymium Disc Magnets `8 × 3 mm` (25 pcs)** (`B00Z7YVU8A`, ₹235) — dock interlock magnet
-4. **REDUCK 5 m Reusable Velcro Cinch Strap + 25 Buckles** (`B0DWK6XW1V`, ₹249) — battery strapping
-5. **Portronics Konnect L 90° USB-A to USB-C Data/Charge Cable `1.2 m`** (`B08CF3D7QR`, ₹174) — OnePlus Nord power from `XY-3606`
+### C. Amazon.in — original cart, checked 2026-12-19
+1. **Numakers PETG 1.75 mm Filament — 1 kg (Pitch Black)** — **DELIVERED 17 Dec**, order `403-4103963-1483512`, ₹851.30
+2. **VITSZEE 99.9% Pure Copper Sheet `150 × 50 × 1.0 mm`** — **DELIVERED 19 Dec**, order `403-3305744-7047569`, ₹359.95. Cut two `35 × 18 mm` robot charge plates
+3. **Magnetastico N52 Neodymium Disc Magnets `8 × 3 mm` (25 pcs)** — **ARRIVING MONDAY 21 Dec**, order `403-5472231-2573112`, ₹235.65. Dock interlock magnet. Not delivered yet.
+4. **REDUCK 5 m Reusable Velcro Cinch Strap + 25 Buckles** — **DELIVERED 19 Dec**, order `403-4810216-0875963`, ₹249.65. Battery strapping
+5. **Portronics Konnect L 90° USB-A to USB-C Data/Charge Cable `1.2 m`** — **DELIVERED 17 Dec**, order `403-4426505-9627531`, ₹174.45. OnePlus Nord power from `XY-3606`
 
-### D. Local Hardware + Auto-Electrical Shop Run (~₹600, Pending)
-- `50× M5` flat washers (spread load on PETG), `25× M3` hex nuts, `4× M6` hex nuts, `1× M4` wingnut (phone clamp jaw)
-- `2× M6` brass dome-head bolts + `2× 8×25 mm` compression springs (dock spring plungers) + `M3`/`M6` ring crimp lugs
-- `3 m Red + 3 m Black` `2.5 sq.mm` Finolex/Polycab flexible copper wire (= 14 AWG)
-- `2×` wire-leaded inline automotive blade fuse holders + `10A` (charge inlet) & `30A` (main discharge) blade fuses
-- `2×` 5-way lever connectors (Wago 221-415) or `1×` 6-way 25A screw terminal block (12.8V power distribution)
-- `5×7 cm` perfboard + `2.54 mm` male pin header strip (for `3.3V`/`5V`/`GND` sensor bus rails) + `0.33 µF` & `0.1 µF` ceramic caps (for `L7812CV`)
-- `4` straight cuts on the `2× 1 m` `2020` bars at a local aluminum window-fabrication shop (~₹50–₹100)
+### D. Follow-up orders, checked 2026-12-19
+- **Robu.in order `3869962` — DELIVERED 18 Dec.** Screenshot shows: `EasyMech M4×16 CHHD Bolt and Nut Set (20Pcs)` (`56034`), `EasyMech M5 Plain Washer (100Pcs)` (`56484`), `EasyMech Sliding M5 T-nut (10 Pcs)` (`886062`), `2× 10A` and `2× 30A` Littelfuse blade fuses, `10×` `3.5-6` cold-pressed terminals (`R249536`, the M3 ring terminals), `10×` M6 ring terminals (`R194345`). The same delivered order also contains `10×` `2 kΩ` and `10×` `36.5 kΩ` `0603` resistors. Those resistors are not the planned `0.1 µF` / `0.33 µF` capacitors. The screenshot ends at the M6 ring terminals.
+- **Amazon.in follow-up, delivered:**
+  - Order `403-0251722-8745134`, ₹948.80, **DELIVERED 17 Dec**: `20×` `5×7 cm` perfboards, `11 mm` male pin headers, `4-pack` 14 AWG inline fuse holders.
+  - Order `403-0221349-6069179`, ₹1,367.00, **DELIVERED 18 Dec**: Bambu Lab PLA Lite filament. Extra spool, not part of the original cart.
+  - Order `403-1034568-2008306`, ₹948.00, **DELIVERED 19 Dec**: BLACK+DECKER `350 mm` mitre box with saw. Extra tool.
+- **Amazon.in follow-up, still coming:**
+  - **Arriving Monday 21 Dec:** `50` wall screws and plugs, order `403-4711176-4068111`; `20×` M4 butterfly wing nuts, same order; `5×` `50×70` copper stripboards, order `403-5403735-5461915`; `10×` `0.1 µF` (`104`) ceramic capacitors, order `403-1605125-8917915`.
+  - **Arriving Wednesday 23 Dec:** `50×` M3 `6 mm` hex nuts, order `403-6305688-1327019`; `0.33 µF` ceramic capacitors, order `403-4911115-3836339`; `25×` M3 stainless hex nuts, order `403-8821968-1686707`.
+  - **Arriving Thursday 24 Dec:** compression springs, `8 mm` and `6 mm` OD, `0.6 mm` wire, `150 mm`, order `403-7302077-5434722`. Snip two `25 mm` lengths from the `8 mm` spring. The `6 mm` spring is too small for the M6 rod. Same day: VP Industries `25×` M6 stainless dome nuts.
+  - **Arriving Saturday 26 Dec:** SS304 M6 hex nuts, and 4EFE `2×` M6×100 mm SS304 threaded rods. The confirmation thumbnail shows a `2` on the rod pack. If that is quantity 2, the order is 4 rods. Two rods are enough.
+- **Not shown on these order pages:** the `30A` barrier terminal strip. Do not mark it delivered.
+- **Dock contacts ordered 2026-12-19, replacing the brass bolts:** SS304 M6 threaded rod, SS304 M6 hex jam nuts, and stainless M6 dome nuts. Cut each rod after the tip is set. Finished length is about `61 mm`.
+- **Local shop, 2026-12-19:**
+  - Wire done: user bought red and black flexible wire, reported as `4` and `4`, recorded as `4 m` red + `4 m` black. Confirm the size is `2.5 sq.mm` if the shop slip says otherwise.
+  - Brass `M6×60 mm` bolts and nuts were not available locally. The dock now uses the SS304 rod, hex nuts, and dome nuts ordered 2026-12-19.
+  - `4` straight cuts on the `2× 1 m` `2020` bars are still unconfirmed: `2× 440 mm` + `3× 320 mm`. A mitre box and saw were delivered 19 Dec.
 
 *(User already owns: soldering iron & solder, digital multimeter, heat-shrink tubing, metric Allen key set, 2 spools of PLA, OnePlus Nord, ASUS TUF GTX 1050 Ti laptop.)*
 
@@ -96,7 +106,7 @@
 | Subsystem | Assigned GPIOs | Notes |
 |---|---|---|
 | **3× `BTS7960` Motor Drivers** (`VCC = 3.3V`) | `M1`: `4, 5` · `M2`: `6, 7` · `M3`: `15, 16` · Shared `R_EN/L_EN`: `17` | `RPWM/LPWM` + instant software E-stop |
-| **3× `RMCS-3070` Quad Encoders** *(via `TXS0108E`, `OE → 3.3V`)* | `M1`: `1, 2` · `M2`: `8, 9` · `M3`: `10, 11` | Leave microSD slot empty so `10, 11` stay free |
+| **3× `RMCS-3071` Quad Encoders** *(via `TXS0108E`, `OE → 3.3V`)* | `M1`: `1, 2` · `M2`: `8, 9` · `M3`: `10, 11` | Leave microSD slot empty so `10, 11` stay free |
 | **I2C Bus (`TCA9548A` `0x70` → 8 Sensors)** | `SDA = 40`, `SCL = 41` | `Ch0`: MPU-6050 · `Ch1–4`: 4× Perimeter VL53L0X · `Ch5–6`: 2× Cliff VL53L0X · `Ch7`: INA219 |
 | **`ACEBOTT HC-SR04` 3.3V Ultrasonic** | `TRIG = 18`, `ECHO = 21` | Avoids `GPIO 48` onboard RGB LED |
 | **Front NC Bumper (`3× SS-5GL` in series)** | `GPIO 42` (`INPUT_PULLUP`) | Trips HIGH on impact or broken wire |
@@ -122,6 +132,8 @@ w3 (Rear        180°) = ( 0.000*vx - 1.000*vy + 0.215*wz) / 0.050
 - `docs/ramu_stage1_order_list.html` — Interactive India shopping guide & zero-volt dock circuit diagram.
 - `docs/ramu_ros2_learning_guide.html` — Interactive first-principles ROS 2 learning guide (Sim vs Real toggle, TF2, SLAM, Nav2, Omni kinematics).
 - `docs/ramu_robot_blueprint.html` — Full Stage 1 + Stage 2 master blueprint.
+- `docs/ramu_stage1_plan.html` — Stage-1 build plan, dated by delivery. Each stage links to the matching assembly-guide step.
+- `docs/ramu_assembly_guide.html` — Stage-1 assembly guide. Open in a browser. The 3D view is the real STLs plus the ordered hardware, one step at a time.
 - `ros2_ws/src/ramu_sim/` — ROS 2 Humble simulation package (URDF, Indian apartment Gazebo world, holonomic omni Nav2 params, SLAM Toolbox params, `auto_dock_node.py`, RViz2 config).
 
 ### Headless Ubuntu 22.04.5 Server (`<user>@<server-ip>` — ASUS TUF GTX 1050 Ti)
@@ -135,8 +147,32 @@ w3 (Rear        180°) = ( 0.000*vx - 1.000*vy + 0.215*wz) / 0.050
 ---
 
 ## 5. Exact Next Steps (Where We Left Off)
-1. **DONE 2026-12-15 — Stage-1 print files.** `cad/ramu_stage1_base.py` no longer builds `PETG_Laptop_Cradle_Rail_L/R` or `PETG_Rear_DockCam_Mount`. Charge-pad magnet pocket is a blind `Ø8.4 × 3.5 mm` for the `8×3 mm` N52. New dock STLs: `PETG_Dock_SpringPlunger` (print 2; GND bolt set 6 mm longer), `PLA_Dock_Housing`, `PLA_Dock_VFunnel_L/R`. Sensor bay and side ToF pods export as PLA, matching the material split. Print list: `docs/stage1_print_guide.md`.
-2. **Stage-1 ESP32-S3 Wi-Fi Firmware (`firmware/ramu_esp32s3/`):**
-   - Implement 3-wheel omni inverse kinematics + PID (`RMCS-3070` `9,360 CPR` via `PCNT`/interrupts), `TCA9548A` 8-channel I2C loop (`MPU-6050` + `6× VL53L0X` + `INA219` coulomb counter), `ACEBOTT HC-SR04`, `GPIO 42` NC bumper, **300 ms Wi-Fi watchdog**, and UDP/micro-ROS bridge to `<user>@<server-ip>`.
-3. **Real Hardware Integration on `<user>@<server-ip>`:**
+
+### Printing (Bambu Lab P1S, 256 × 256 × 256 mm, 0.4 mm nozzle)
+
+All 21 STLs live in `cad/stl_stage1/` (verified `0` structural collisions, `>= 4.0 mm` hole-to-edge margins, 100% metal-nut/metal-thread joints, `1.2 mm` inside-corner braces with 2020 seats kept sharp). All remaining PLA parts are packed into 5 ready-to-print `.3mf` plates in `cad/print/` (meshes in root `3D/3dmodel.model`, grounded at `Z = 0`, clear of the P1S front-left wipe corner). Slice PLA at **`0.20 mm Standard`, `3 walls`, `20% Gyroid`**; PETG at **`4 walls`, `40% Gyroid`**.
+
+1. **DONE — All PLA plates printed** on the P1S: Phone Clamp + `Plate1_PLA_Deck_and_Tile_P1S.3mf` + `Plate2_PLA_Sensors_Bumper_Funnels_P1S.3mf` + `Plate3_PLA_Dock_Housing_P1S.3mf` + `Plate4_PLA_Dock_RearBay_P1S.3mf` + 2-part multicolor `Plate5_PLA_Dock_ArUco_Tile_P1S.3mf` (`ArUco_White_Base` = White, `ArUco_Black_Pattern` = Black).
+2. **DONE (PETG, AMS `A3`) — `cad/print/Plate6_PETG_Tray_ChargeBlock_Plungers_P1S.3mf`:** `134.53 g`, `3 h 45 m`, 100% support-free (Battery Tray + ChargePad Block + both Spring Plungers).
+3. **DONE — `cad/print/Plate7_PETG_All_3_MotorPods_P1S.3mf`:** user confirmed all printed parts are done on 2026-12-20. `M1_FrontLeft`, pre-mirrored `M2_FrontRight`, `M3_Rear`.
+4. **DONE — `cad/print/Plate8_PETG_Saddle_and_RearCorners_P1S.3mf`:** user confirmed all printed parts are done on 2026-12-20. Saddle plus both rear corners.
+5. **DONE — `cad/print/Plate9_PETG_Camera_Post_P1S.3mf`:** user confirmed all printed parts are done on 2026-12-20.
+
+**PETG spool count (Numakers Pitch Black, `1000 g`):**
+
+| Plate | State | Grams |
+|---|---|---:|
+| 6 Tray + charge block + plungers | Done | 134.53 |
+| 7 Three motor pods | Done, user confirmed 2026-12-20 | 181.72 |
+| 8 Saddle + both rear corners | Done, user confirmed 2026-12-20 | 336.67 |
+| 9 Camera post | Done, user confirmed 2026-12-20 | ~140 |
+
+### Software and sensors
+
+1. **Stage-1 ESP32-S3 Wi-Fi Firmware (`firmware/ramu_esp32s3/`):**
+   - **Heartbeat flashed 2026-12-18** on the Edgehax `S3-PRO` (`EDX-S3P-V3`, ESP32-S3, `8 MB` PSRAM, MAC `b8:1f:3f:da:5c:10`) through the **PROG** USB-C port (`/dev/cu.usbmodem1101`, native USB-JTAG). It joins `Airtel_adi` and broadcasts a UDP heartbeat on port `3333`. First address: `192.168.1.24`. Wi-Fi password lives only in gitignored `secrets.h`.
+   - **2026-12-20 sensor scan passed.** Perfboard is soldered. Black header pins are wired 1:1 to the matching ESP32 pins, so 3.3 V and GND are split on two spare-perfboard rails. `TCA9548A`: `VIN` and `RST` to 3.3 V, `GND`/`A0`/`A1`/`A2` to GND, `SDA` to `IO40`, `SCL` to `IO41`. `GY-521` on mux channel 0. First `VL53L0X` on channel 1, with `X` tied to 3.3 V and `E` left unwired. Scan firmware is `firmware/ramu_i2c_scan/`. Result: mux `0x70`, channel 0 `0x68` with `WHO_AM_I` `0x68`, channel 1 `0x29` with model id `0xEE`. Channels 2–7 were empty. S3-PRO, yellow pins toward you, antenna at top: left `3V3 TX RX IO1 IO2 IO42 IO41 IO40 IO39 IO38 NC NC NC IO0 IO45 IO48 IO47 IO21 IO20 IO19 G G`; right `5V RST IO4 IO5 IO6 IO7 IO15 IO16 IO17 IO18 IO8 IO3 IO46 IO9 IO10 IO11 IO12 IO13 IO14 5V G`. The Espressif DevKit drawing puts `IO4` on the left. On this S3-PRO, `IO4` is on the right.
+   - **Tomorrow, Monday 21 Dec:** solder headers on the other five `VL53L0X` boards and add them one at a time on channels 2–6, rescanning after each board. Then wire the ultrasonic sensor to `IO18`/`IO21` and the three bumper switches in series to `IO42`. USB power only. Motors, battery, and charger stay disconnected.
+   - Next firmware, after the full sensor scan: 3-wheel omni inverse kinematics + PID (`RMCS-3071` `4,680 CPR` via `PCNT`/interrupts), `TCA9548A` 8-channel I2C loop (`MPU-6050` + `6× VL53L0X` + `INA219` coulomb counter), `ACEBOTT HC-SR04`, `GPIO 42` NC bumper, **300 ms Wi-Fi watchdog**, and UDP/micro-ROS bridge to `<user>@<server-ip>`. Restore the heartbeat or the full firmware after the scan work.
+2. **Real Hardware Integration on `<user>@<server-ip>`:**
    - Add OnePlus Nord Wi-Fi MJPEG/RTSP camera bridge + OpenCV ArUco detector node feeding `ramu_auto_dock` and `robot_localization` EKF (`odom` + `imu/data`).

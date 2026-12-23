@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Ramu Stage 1 — Battery, BTS7960 &amp; Motor Test 3D Guide</title>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<style>
+  :root {
+    --bg: #171614;
+    --panel: #221f1c;
+    --line: #3a342c;
+    --text: #ece7df;
+    --muted: #a39b90;
+    --accent: #e08a3c;
+    --danger: #e24c4c;
+    --ok: #3dce7a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 "Iowan Old Style", Palatino, Georgia, serif; }
+  body { display: grid; grid-template-columns: 400px 1fr; height: 100vh; overflow: hidden; }
+  aside { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  header { padding: 16px 18px 10px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); font-size: 13px; }
+  ol { list-style: none; margin: 0; padding: 8px; overflow: auto; flex: 0 0 auto; max-height: 44%; }
+  ol button { width: 100%; text-align: left; background: transparent; color: inherit; border: 0; border-radius: 8px; padding: 8px 10px; cursor: pointer; font: inherit; }
+  ol button strong { display: block; font-size: 14px; }
+  ol button span { color: var(--muted); font-size: 12px; }
+  ol button.active { background: #3a2c22; }
+  ol button.active strong { color: var(--accent); }
+  #detail { border-top: 1px solid var(--line); padding: 14px 18px 18px; overflow: auto; flex: 1 1 auto; }
+  #detail h2 { font-size: 16px; margin: 0 0 8px; color: var(--accent); }
+  #detail p { margin: 0 0 10px; font-size: 14px; }
+  #detail ul { margin: 0 0 10px; padding-left: 18px; font-size: 13.5px; }
+  #detail li { margin: 0 0 5px; }
+  .warn { background: rgba(226,76,76,.14); border: 1px solid rgba(226,76,76,.5); border-radius: 8px; padding: 8px 10px; color: #ffadad; font-size: 13px; margin: 8px 0; }
+  .ok { background: rgba(61,206,122,.12); border: 1px solid rgba(61,206,122,.45); border-radius: 8px; padding: 8px 10px; color: #b7f7d0; font-size: 13px; margin: 8px 0; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: rgba(255,255,255,.07); padding: 1px 4px; border-radius: 4px; }
+  main { position: relative; min-width: 0; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(23,22,20,.92); border: 1px solid var(--accent); border-radius: 10px; padding: 7px 14px; font: 600 13.5px/1.3 ui-sans-serif, system-ui, sans-serif; color: var(--text); pointer-events: none; max-width: 82%; text-align: center; }
+  #bar { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+  #bar button, #legend { pointer-events: auto; background: rgba(23,22,20,.88); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font: 13px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+  #bar button.primary { background: var(--accent); color: #171614; border-color: var(--accent); font-weight: 600; }
+  #legend { cursor: default; display: flex; gap: 10px; flex-wrap: wrap; }
+  #legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+  @media (max-width: 820px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 48vh 52vh; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Ramu — Battery &amp; Motor Test (3D)</h1>
+    <p>Step-by-step bench wiring from the 12.8 V LiFePO4 battery to BTS7960, RMCS-3071 &amp; ESP32-S3. Drag to orbit, scroll to zoom.</p>
+  </header>
+  <ol id="steps"></ol>
+  <div id="detail"></div>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div id="banner">Drag to rotate · Scroll to zoom · Right-drag to pan</div>
+  <div id="bar">
+    <button id="prev" type="button">Previous</button>
+    <button id="next" type="button" class="primary">Next Step →</button>
+    <button id="spinBtn" type="button">▶ Test Spin M1</button>
+    <div id="legend">
+      <span><i style="background:#e24c4c"></i>+12.8 V Power</span>
+      <span><i style="background:#3a3e46"></i>GND (Shared)</span>
+      <span><i style="background:#f6c343"></i>+5 V</span>
+      <span><i style="background:#3dce7a"></i>+3.3 V Logic</span>
+      <span><i style="background:#4aa3df"></i>PWM / Signal</span>
+    </div>
+  </div>
+</main>
+<script>
+const STEPS = [
+  {
+    title: "1. Build XT60 + Fuse Harness (Solder-Free)",
+    blurb: "Snap pre-soldered XT60 Male pigtail + cut red fuse loop with PCT-212.",
+    banner: "STEP 1: Cut red fuse loop → Snap Fuse End 1 to XT60 Male Red (+) with PCT-212 · Keep 15 A Blue Fuse",
+    body: "Start UNPLUGGED from the battery. Your fuse holder arrives as a closed red loop with a blue 15 A fuse inside — KEEP the 15 A fuse with your 18 AWG XT60 Male pigtail (safe for all 3 RMCS-3071 motors and protects the 18 AWG wire). Cut the red loop in half and use PCT-212 lever connectors — zero soldering!",
+    warn: "Your battery uses green & blue wires on its yellow XT60 — NEVER guess polarity! Always verify +12.8 V to +13.3 V (NO minus sign!) across the XT60 Male pigtail's Red & Black wires with a multimeter before snapping anything together.",
+    ok: "Leave the little white 5-pin balance plug unplugged, and leave the black round DC jack for the charger later.",
+    items: [
+      "Cut the red fuse-holder loop in half at the bottom → gives Fuse End 1 (IN) and Fuse End 2 (OUT)",
+      "Verify the BLUE 15 A fuse is seated inside the holder",
+      "Snap XT60 Male pigtail RED (+) to Red Fuse End 1 using a PCT-212 lever connector (tomorrow when it arrives)",
+      "Snap XT60 Male pigtail BLACK (-) to a 30 cm Black 2.5 sq.mm wire using a second PCT-212 lever connector",
+      "Before connecting motors: plug XT60 Male into battery and confirm +12.8 V to +13.3 V on multimeter"
+    ],
+    cam: { x: -125, y: 55, z: 72, yaw: 0.45, pitch: 0.42, dist: 230 }
+  },
+  {
+    title: "2. Wire Fuse Output → E-Stop",
+    blurb: "Route protected +12.8 V through the RED NC E-Stop block.",
+    banner: "STEP 2: Red Fuse End 2 → LA38-11ZS E-Stop (RED NC contacts) → Protected +12.8 V Bus",
+    body: "The 18 Ah LiFePO4 battery can deliver 50+ A in a dead short. Putting the LA38-11ZS E-Stop right after the fuse lets you cut all motor power instantly with one slap.",
+    warn: "On the LA38-11ZS E-Stop, wire ONLY to the RED NC (Normally Closed) contact block (NOT the green NO block) so pressing the red mushroom cuts power immediately.",
+    items: [
+      "Red Fuse End 2 → LA38-11ZS E-Stop RED NC terminal #1",
+      "LA38-11ZS RED NC terminal #2 → Protected +12.8 V Bus (2.5 sq.mm red wire)",
+      "XT60 Black wire (-) → Main GND Bus (2.5 sq.mm black wire)"
+    ],
+    cam: { x: -110, y: 45, z: 70, yaw: 0.75, pitch: 0.48, dist: 340 }
+  },
+  {
+    title: "3. 1-Second Bare Motor Check",
+    blurb: "Verify all 3 RMCS-3071 motors spin (Red = M+, Black = M-).",
+    banner: "STEP 3: Touch ONLY Red (M+) & Black (M-) to Protected +12.8 V / GND for 1 second",
+    body: "Before powering the BTS7960 or ESP32, you can do a quick 1-second spin check on each RMCS-3071 (prop the robot up on a box so the 3 omni wheels spin freely in the air!).",
+    warn: "CRITICAL: NEVER touch 12.8 V to Blue (+5V), Green (GND), Yellow (Ch A), or White (Ch B)! ONLY Red (M+) and Black (M-) take 12 V.",
+    ok: "Verified cap pinout on your RMCS-3071: Red = M+, Black = M-, Green = Enc GND, Blue = Enc +5V, Yellow = Ch A, White = Ch B.",
+    items: [
+      "Prop the chassis on a box so all 3 omni wheels are off the floor",
+      "Briefly touch Motor RED (M+) to Protected +12.8 V and Motor BLACK (M-) to GND for 1 second",
+      "Swap Red & Black — wheel should spin cleanly in the opposite direction",
+      "Keep Blue, Green, Yellow, and White tucked aside and untouched"
+    ],
+    cam: { x: 140, y: 20, z: 65, yaw: 0.55, pitch: 0.42, dist: 340 }
+  },
+  {
+    title: "4. BTS7960 High-Power Wiring",
+    blurb: "Connect B+, B-, M+, M- on the green screw terminals.",
+    banner: "STEP 4: Protected +12.8 V → B+ · Battery GND → B- · Motor thick wires → M+ / M-",
+    body: "The BTS7960 (IBT-2) has 4 heavy green screw terminals along one edge: B- / B+ (battery input) and M+ / M- (motor output). Strip 7 mm of bare copper, twist neatly, and tighten firmly.",
+    warn: "Double-check B+ (red) vs B- (black) before releasing the E-Stop — reverse polarity destroys the BTS7960 instantly!",
+    items: [
+      "Protected +12.8 V (from E-Stop) → BTS7960 B+ screw terminal (daisy-chain B+ across M1 → M2 → M3)",
+      "Battery GND (-) → BTS7960 B- screw terminal (daisy-chain B- across M1 → M2 → M3)",
+      "RMCS-3071 RED wire (M+) → fold bare copper in half → BTS7960 M+ screw terminal",
+      "RMCS-3071 BLACK wire (M-) → fold bare copper in half → BTS7960 M- screw terminal"
+    ],
+    cam: { x: 25, y: 5, z: 55, yaw: 0.65, pitch: 0.55, dist: 330 }
+  },
+  {
+    title: "5. BTS7960 Logic → ESP32-S3",
+    blurb: "3.3 V logic power, PWM pins, and shared GND.",
+    banner: "STEP 5: BTS7960 VCC → 3.3 V (NOT 5 V!) · RPWM/LPWM → IO4/IO5 · R_EN+L_EN → IO17 · Shared GND",
+    body: "Now wire the 8-pin logic header on BTS7960 #1 (M1) to your Edgehax S3-PRO (keep ESP32 powered over USB PROG port during this bench test). Leave R_IS and L_IS unconnected.",
+    warn: "Wire BTS7960 logic VCC to 3.3 V (NOT 5 V!), and make sure ESP32 GND is connected to BTS7960 GND / Battery GND — without shared GND, PWM signals will not work!",
+    items: [
+      "BTS7960 VCC → ESP32 3.3 V rail (NOT 5 V!)",
+      "BTS7960 GND → ESP32 GND rail (shared with Battery GND)",
+      "BTS7960 R_EN + L_EN (tied together) → IO17 (right side on S3-PRO)",
+      "M1 RPWM / LPWM → IO4 / IO5 (M2: IO6/IO7 · M3: IO15/IO16 — all on right side of S3-PRO)",
+      "Click '▶ Test Spin M1' below to preview the motor shaft & PWM signal flow!"
+    ],
+    cam: { x: 15, y: -60, z: 55, yaw: -0.65, pitch: 0.62, dist: 310 }
+  },
+  {
+    title: "6. Encoder via TXS0108E (5V → 3.3V)",
+    blurb: "Safely read 4,680 CPR quadrature encoders on ESP32-S3.",
+    banner: "STEP 6: TXS0108E VA & OE → 3.3 V · VB → 5 V · Motor Enc A/B → B1/B2 → A1/A2 → IO1/IO2",
+    body: "The RMCS-3071 Hall encoder outputs 5 V square waves, which will damage 3.3 V ESP32-S3 pins if connected directly. Always pass channels A and B through the TXS0108E level shifter.",
+    warn: "Do NOT forget to tie TXS0108E OE pin to VA (3.3 V) — if OE is floating, the level shifter stays disabled and reads 0 counts!",
+    ok: "During single-motor USB bench test, you can tap 5 V from the S3-PRO's 5V pin for TXS0108E VB + the single encoder. One full hand-turn of the shaft = 4,680 counts.",
+    items: [
+      "Motor BLUE (+5V) & TXS0108E VB → 5 V rail · Motor GREEN (GND) & TXS0108E GND → GND rail",
+      "TXS0108E VA + OE (tied together) → 3.3 V rail",
+      "M1 Yellow (A) / White (B) → B1 / B2 → A1 / A2 → IO1 / IO2 (left side on S3-PRO)",
+      "M2 Yellow (A) / White (B) → B3 / B4 → A3 / A4 → IO8 / IO9 (right side on S3-PRO)",
+      "M3 Yellow (A) / White (B) → B5 / B6 → A5 / A6 → IO10 / IO11 (right side on S3-PRO)"
+    ],
+    cam: { x: 85, y: -90, z: 55, yaw: -0.95, pitch: 0.58, dist: 310 }
+  },
+  {
+    title: "7. Full 3-Motor Bus & XL4015 (5.05 V)",
+    blurb: "Fan out 12.8 V to all 3 drivers + 5.05 V buck for untethered power.",
+    banner: "STEP 7: Dial XL4015 to 5.05 V WITH MULTIMETER before connecting ESP32-S3!",
+    body: "Once M1, M2, and M3 are wired on the white Front Electronics Deck, daisy-chain Protected +12.8 V (B+) and GND (B-) across M1 → M2 → M3 → XL4015 IN+/IN-. Keep the blue 15 A fuse installed (matches your 18 AWG XT60 Male pigtail).",
+    warn: "BEFORE plugging XL4015 output into ESP32-S3 5V: power ONLY XL4015 from 12.8 V, measure OUT+/OUT- with your multimeter, and turn the brass pot until it reads exactly 5.05 V!",
+    items: [
+      "Keep the BLUE 15 A fuse installed (protects the 18 AWG XT60 Male pigtail)",
+      "Daisy-chain B+ (Red) and B- (Black) across BTS7960 M1 → M2 → M3 → XL4015 IN+/IN-",
+      "XL4015 OUT (5.05 V verified!) → ESP32-S3 5V pin + TXS0108E VB + all 3 motor BLUE (+5V) encoder wires",
+      "Unplug XL4015 5 V when flashing ESP32 over USB so USB and buck never fight"
+    ],
+    cam: { x: 0, y: -20, z: 65, yaw: 0.45, pitch: 0.55, dist: 520 }
+  }
+];
+
+const view = document.getElementById("view");
+const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x171614);
+const camera = new THREE.PerspectiveCamera(40, 1, 1, 4000);
+camera.up.set(0, 0, 1);
+
+scene.add(new THREE.HemisphereLight(0xfff4e8, 0x3a342c, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.25);
+sun.position.set(300, -250, 450);
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+
+const grid = new THREE.GridHelper(600, 24, 0x3a342c, 0x26231f);
+grid.rotation.x = Math.PI / 2;
+scene.add(grid);
+
+const root = new THREE.Group();
+scene.add(root);
+const objects = [];
+const pulses = [];
+let motorShaftGroup = null;
+let spinning = false;
+
+function mat(color, rough) {
+  return new THREE.MeshStandardMaterial({ color, roughness: rough ?? 0.55, metalness: 0.12 });
+}
+function addObj(mesh, minStep, maxStep, hotSteps) {
+  mesh.userData = { minStep, maxStep: maxStep ?? 99, hotSteps: hotSteps || [minStep] };
+  root.add(mesh);
+  objects.push(mesh);
+  return mesh;
+}
+function box(x, y, z, dx, dy, dz, color, minStep, maxStep, hotSteps) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(dx, dy, dz), mat(color));
+  m.position.set(x, y, z);
+  return addObj(m, minStep, maxStep, hotSteps);
+}
+function cyl(x, y, z, r, h, axis, color, minStep, maxStep, hotSteps) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 28), mat(color));
+  if (axis === "x") m.rotation.z = Math.PI / 2;
+  else if (axis === "y") m.rotation.x = Math.PI / 2;
+  else m.rotation.x = Math.PI / 2; // wait: default cylinder is along Y; for Z-up:
+  if (axis === "z") m.rotation.x = Math.PI / 2;
+  else if (axis === "y") m.rotation.x = 0;
+  else if (axis === "x") { m.rotation.x = 0; m.rotation.z = Math.PI / 2; }
+  m.position.set(x, y, z);
+  return addObj(m, minStep, maxStep, hotSteps);
+}
+function label(text, x, y, z, borderHex, minStep, maxStep, hotSteps) {
+  const c = document.createElement("canvas");
+  c.width = 320; c.height = 68;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "rgba(23,22,20,0.92)";
+  ctx.strokeStyle = "#" + borderHex.toString(16).padStart(6, "0");
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.roundRect(6, 6, 308, 56, 14); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#ece7df";
+  ctx.font = "bold 24px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, 160, 35);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
+  sp.position.set(x, y, z);
+  sp.scale.set(92, 19.5, 1);
+  sp.renderOrder = 20;
+  return addObj(sp, minStep, maxStep, hotSteps);
+}
+function cable(pts, radius, color, minStep, maxStep, hotSteps, animated) {
+  const vecs = pts.map((p) => new THREE.Vector3(...p));
+  const curve = new THREE.CatmullRomCurve3(vecs, false, "catmullrom", 0.15);
+  const geo = new THREE.TubeGeometry(curve, Math.max(20, pts.length * 10), radius, 10, false);
+  const m = new THREE.Mesh(geo, mat(color, 0.4));
+  addObj(m, minStep, maxStep, hotSteps);
+  if (animated) {
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.9, 12, 12), new THREE.MeshBasicMaterial({ color: 0xfff5c0 }));
+    addObj(dot, minStep, maxStep, hotSteps);
+    pulses.push({ dot, curve, hotSteps: new Set(hotSteps || [minStep]) });
+  }
+  return m;
+}
+
+// === 1. 12.8V 18Ah LiFePO4 Battery (left, x=-185) + XT60 Female (battery) + XT60 Male (your harness!) ===
+box(-185, 35, 58, 75, 145, 115, 0xd8462c, 0, 99, [0, 1, 2, 3, 6]); // Red 18Ah shrink-wrap pack (matches user's photo!)
+box(-144, 58, 88, 12, 18, 12, 0xf6c343, 0, 99, [0, 1, 2, 3, 6]);   // Battery XT60 Female (yellow)
+// White 5-pin balance plug + black DC charge jack (leave unplugged for motor test!)
+box(-145, 34, 88, 10, 14, 7, 0xf0eee9, 0, 1, [0]);
+cyl(-146, 5, 88, 5, 12, "x", 0x1c1e22, 0, 1, [0]);
+// Your soldered Yellow XT60 Male (mating into battery XT60 Female, x=-126) with 2 gold pins + snap cap!
+box(-126, 58, 88, 14, 18, 12, 0xf6c343, 0, 99, [0, 1]);            // XT60 Male body
+cyl(-134, 63, 88, 2.0, 8, "x", 0xffd23f, 0, 0, [0]);               // '+' gold pin (FLAT side)
+cyl(-134, 53, 88, 2.0, 8, "x", 0xffd23f, 0, 0, [0]);               // '-' gold pin (CHAMFERED side)
+label("12.8V 18Ah Battery", -185, 35, 134, 0xd8462c, 0, 99, [0, 1, 6]);
+label("XT60 Male: + Flat (Red) / - Angled (Blk)", -118, 76, 116, 0xf6c343, 0, 0, [0]);
+label("Ignore White Plug & DC Jack", -155, 16, 106, 0xa39b90, 0, 0, [0]);
+
+// === 2. Inline Blade Fuse Holder (x=-96, y=72) — Blue 15A (bench) -> Green 30A (Step 6) ===
+box(-96, 72, 24, 26, 14, 24, 0x2a2d33, 0, 99, [0, 1, 2, 3, 6]);
+box(-96, 72, 38, 16, 6, 10, 0x2f9ef4, 0, 5, [0, 1]);               // Blue 15A bench fuse
+box(-96, 72, 38, 16, 6, 10, 0x3dce7a, 6, 99, [6]);                 // Green 30A full-load fuse
+label("Cut Red Loop → Fuse IN/OUT (15A bench)", -96, 95, 58, 0x2f9ef4, 0, 0, [0]);
+label("30A Blade Fuse", -96, 85, 56, 0xe24c4c, 1, 99, [1, 6]);
+
+// Harness wires from XT60 Male -> Fuse IN, and Black GND out of XT60 Male (Step 0+)
+cable([[-119, 63, 88], [-110, 72, 58], [-109, 72, 24]], 2.6, 0xe24c4c, 0, 99, [0, 1, 2, 3, 6], true);
+// Step 0 ONLY: show Red Fuse End 2 + Black GND wire open for the 10-second multimeter +12.8V check!
+cable([[-83, 72, 24], [-62, 72, 24]], 2.6, 0xe24c4c, 0, 0, [0], true);
+cable([[-119, 53, 88], [-102, 42, 30], [-62, 42, 24]], 2.6, 0x3a3e46, 0, 0, [0], true);
+label("Check +12.8V Here (Multimeter)", -58, 56, 46, 0x3dce7a, 0, 0, [0]);
+
+// === 3. LA38-11ZS E-Stop (Step 1+) ===
+box(-55, 72, 22, 34, 34, 40, 0x23262b, 1, 99, [1, 2, 3, 6]);
+box(-55, 72, 46, 26, 14, 10, 0xc23b3b, 1, 99, [1]);                // RED NC block
+cyl(-55, 72, 62, 20, 16, "z", 0xe24c4c, 1, 99, [1, 2, 3, 6]);      // red mushroom
+label("E-Stop (RED NC)", -55, 95, 88, 0xe24c4c, 1, 99, [1, 6]);
+cable([[-83, 72, 24], [-72, 72, 24]], 2.6, 0xe24c4c, 1, 99, [1, 2, 3, 6], true);
+
+// === 4. Step 2 ONLY: 1-second direct bare-motor check jumper ===
+cable([[-38, 72, 24], [60, 72, 36], [132, 36, 42]], 2.4, 0xe24c4c, 2, 2, [2], true);
+cable([[-119, 53, 88], [-105, 20, 20], [50, 15, 20], [132, 22, 42]], 2.4, 0x3a3e46, 2, 2, [2], true);
+
+// === 5. BTS7960 (IBT-2) Motor Driver #1 (center, x=25, y=20, Step 3+) ===
+box(25, 20, 18, 50, 50, 32, 0x9aa2ab, 3, 99, [3, 4, 6]); // heatsink
+box(25, 20, 36, 50, 50, 4, 0x20689c, 3, 99, [3, 4, 6]);  // blue PCB
+for (let i = 0; i < 4; i++) {
+  box(10 + i * 10, 40, 42, 8, 12, 10, 0x2a9d58, 3, 99, [3, 6]);
+}
+box(25, -2, 42, 26, 6, 8, 0x1c1e22, 3, 99, [4]);
+label("BTS7960 M1 (B-/B+/M+/M-)", 25, 48, 66, 0x4aa3df, 3, 99, [3, 4, 6]);
+label("Logic Header (VCC=3.3V!)", 25, -18, 60, 0x3dce7a, 4, 4, [4]);
+
+// High-power cables: E-Stop -> BTS7960 B+, Battery GND -> B-, BTS7960 M+/M- -> Motor (Step 3+)
+cable([[-38, 72, 24], [-10, 62, 42], [20, 46, 42]], 2.6, 0xe24c4c, 3, 99, [3, 6], true);
+cable([[-119, 53, 88], [-105, 38, 18], [-10, 46, 18], [10, 46, 42]], 2.6, 0x3a3e46, 3, 99, [3, 6], true);
+cable([[30, 46, 42], [75, 48, 46], [132, 36, 42]], 2.4, 0xe24c4c, 3, 99, [3, 4], true);
+cable([[40, 46, 42], [82, 36, 46], [132, 22, 42]], 2.4, 0x3a3e46, 3, 99, [3, 4], true);
+
+// === 6. RMCS-3071 Motor in PETG Clamp (right, x=155, y=28, Step 2+) ===
+box(168, 28, 35, 10, 56, 70, 0xe08a3c, 2, 99, [2, 3, 5]); // PETG faceplate
+cyl(126, 28, 38, 18.5, 84, "x", 0x8d939a, 2, 99, [2, 3, 5]); // RMCS-3071 body
+cyl(86, 28, 38, 15, 14, "x", 0x1c1e22, 2, 99, [5]); // rear black encoder cap
+motorShaftGroup = new THREE.Group();
+motorShaftGroup.position.set(173, 28, 31);
+const shaft = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 30, 16), mat(0xd8dde3, 0.25));
+shaft.rotation.z = Math.PI / 2;
+shaft.position.set(15, 0, 0);
+motorShaftGroup.add(shaft);
+const flag = new THREE.Mesh(new THREE.BoxGeometry(8, 2, 24), mat(0xffd23f, 0.4));
+flag.position.set(22, 0, 10);
+motorShaftGroup.add(flag);
+addObj(motorShaftGroup, 2, 99, [2, 3, 4, 5]);
+label("RMCS-3071 (200 RPM)", 145, 28, 86, 0xe08a3c, 2, 99, [2, 3, 5]);
+label("Tape Flag on 6mm Shaft", 198, 28, 60, 0xffd23f, 2, 5, [2, 4]);
+
+// === 7. ESP32-S3 S3-PRO (front-left, x=15, y=-95, Step 4+) ===
+box(15, -95, 16, 28, 56, 8, 0x1c2838, 4, 99, [4, 5, 6]);
+box(15, -121, 18, 10, 8, 5, 0xb7bec6, 4, 99, [4, 5]); // USB-C PROG port
+label("ESP32-S3 (USB PROG)", 15, -125, 42, 0x4aa3df, 4, 99, [4, 5, 6]);
+
+// Logic jumpers: BTS7960 -> ESP32-S3 (Step 4+)
+cable([[14, -4, 42], [2, -32, 30], [2, -82, 22]], 1.2, 0x3dce7a, 4, 99, [4], true); // VCC = 3.3V
+cable([[18, -4, 42], [6, -35, 24], [6, -72, 22]], 1.2, 0x3a3e46, 4, 99, [4], false); // GND
+cable([[25, -4, 42], [24, -42, 28], [28, -82, 22]], 1.3, 0x4aa3df, 4, 99, [4], true); // RPWM -> IO4
+cable([[29, -4, 42], [28, -44, 24], [28, -88, 22]], 1.3, 0x4aa3df, 4, 99, [4], true); // LPWM -> IO5
+cable([[34, -4, 42], [35, -46, 20], [28, -96, 22]], 1.3, 0xe08a3c, 4, 99, [4], true); // R_EN+L_EN -> IO17
+cable([[-10, 46, 18], [-35, -20, 12], [-2, -72, 18]], 1.8, 0x3a3e46, 4, 99, [4, 5, 6], true); // Shared GND
+
+// === 8. TXS0108E Level Shifter + Encoder Wires (Step 5+) ===
+box(95, -95, 16, 28, 22, 6, 0x20689c, 5, 99, [5, 6]);
+label("TXS0108E (OE→3.3V!)", 95, -112, 40, 0xf6c343, 5, 99, [5]);
+cable([[86, 20, 32], [115, -35, 28], [108, -92, 20]], 1.1, 0xf6c343, 5, 99, [5], true);
+cable([[86, 16, 28], [110, -40, 22], [104, -98, 20]], 1.1, 0xe08a3c, 5, 99, [5], true);
+cable([[82, -92, 20], [52, -92, 24], [2, -90, 22]], 1.1, 0x4aa3df, 5, 99, [5], true);
+cable([[82, -98, 20], [52, -98, 20], [2, -96, 22]], 1.1, 0x4aa3df, 5, 99, [5], true);
+cable([[86, -86, 20], [45, -75, 18], [2, -82, 22]], 1.1, 0x3dce7a, 5, 99, [5], false);
+
+// === 9. Step 6: 30A 6-Way Terminal Strip + XL4015 5.05V Buck + M2/M3 Drivers ===
+box(-60, -35, 14, 72, 26, 20, 0x1c1e22, 6, 99, [6]);
+label("30A 6-Way Power Strip", -60, -35, 42, 0xe24c4c, 6, 99, [6]);
+box(-60, -105, 18, 62, 36, 18, 0x20689c, 6, 99, [6]);
+label("XL4015 Buck (DIAL 5.05V!)", -60, -105, 46, 0xf6c343, 6, 99, [6]);
+box(25, 82, 18, 50, 50, 32, 0x7d858e, 6, 99, [6]);
+box(25, 144, 18, 50, 50, 32, 0x7d858e, 6, 99, [6]);
+label("BTS7960 M2 & M3", 25, 144, 54, 0x4aa3df, 6, 99, [6]);
+cable([[-55, 55, 24], [-60, -22, 24]], 2.6, 0xe24c4c, 6, 99, [6], true);
+cable([[-60, -48, 24], [-60, -87, 24]], 2.2, 0xe24c4c, 6, 99, [6], true);
+cable([[-30, -105, 24], [-2, -105, 22]], 1.8, 0xf6c343, 6, 99, [6], true);
+
+let yaw = 0.75, pitch = 0.48, dist = 380;
+const target = new THREE.Vector3(-120, 20, 75);
+function updateCam() {
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  camera.position.set(
+    target.x + dist * Math.cos(yaw) * cp,
+    target.y + dist * Math.sin(yaw) * cp,
+    target.z + dist * sp
+  );
+  camera.lookAt(target);
+}
+
+let current = 0;
+function showStep(idx) {
+  current = idx;
+  const st = STEPS[idx];
+  for (const o of objects) {
+    const on = idx >= o.userData.minStep && idx <= o.userData.maxStep;
+    const hot = o.userData.hotSteps.includes(idx);
+    o.visible = on;
+    if (o.material && !o.isSprite) {
+      o.material.transparent = on && !hot;
+      o.material.opacity = hot ? 1.0 : 0.25;
+      o.material.depthWrite = hot || !o.material.transparent;
+    }
+  }
+  document.querySelectorAll("#steps button").forEach((b, i) => b.classList.toggle("active", i === idx));
+  document.getElementById("banner").textContent = st.banner;
+  let html = "<h2>" + st.title + "</h2><p>" + st.body + "</p>";
+  if (st.warn) html += "<div class='warn'><b>Safety:</b> " + st.warn + "</div>";
+  if (st.ok) html += "<div class='ok'>" + st.ok + "</div>";
+  html += "<ul>" + st.items.map((x) => "<li>" + x + "</li>").join("") + "</ul>";
+  document.getElementById("detail").innerHTML = html;
+  target.set(st.cam.x, st.cam.y, st.cam.z);
+  yaw = st.cam.yaw; pitch = st.cam.pitch; dist = st.cam.dist;
+  updateCam();
+}
+
+const list = document.getElementById("steps");
+STEPS.forEach((st, i) => {
+  const li = document.createElement("li");
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.innerHTML = "<strong>" + st.title + "</strong><span>" + st.blurb + "</span>";
+  btn.onclick = () => showStep(i);
+  li.appendChild(btn); list.appendChild(li);
+});
+document.getElementById("prev").onclick = () => showStep(Math.max(0, current - 1));
+document.getElementById("next").onclick = () => showStep(Math.min(STEPS.length - 1, current + 1));
+document.getElementById("spinBtn").onclick = () => {
+  spinning = !spinning;
+  document.getElementById("spinBtn").textContent = spinning ? "⏹ Stop Spin" : "▶ Test Spin M1";
+};
+
+let drag = null, lx = 0, ly = 0;
+view.addEventListener("pointerdown", (e) => { drag = e.button; lx = e.clientX; ly = e.clientY; view.setPointerCapture(e.pointerId); });
+view.addEventListener("pointerup", () => { drag = null; });
+view.addEventListener("pointermove", (e) => {
+  const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+  if (drag === 0) { yaw -= dx * 0.006; pitch = Math.max(-0.2, Math.min(1.3, pitch - dy * 0.004)); updateCam(); }
+  else if (drag === 2 || drag === 1) {
+    const right = new THREE.Vector3(Math.sin(yaw), -Math.cos(yaw), 0);
+    const fwd = new THREE.Vector3(-Math.cos(yaw), -Math.sin(yaw), 0);
+    target.addScaledVector(right, -dx * dist * 0.0012);
+    target.addScaledVector(fwd, dy * dist * 0.0012);
+    updateCam();
+  }
+});
+view.addEventListener("wheel", (e) => { dist = Math.max(120, Math.min(1800, dist * Math.exp(e.deltaY * 0.001))); updateCam(); e.preventDefault(); }, { passive: false });
+view.addEventListener("contextmenu", (e) => e.preventDefault());
+
+function animate(now) {
+  const w = view.clientWidth || view.parentElement.clientWidth;
+  const h = view.clientHeight || view.parentElement.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(h, 1);
+  camera.updateProjectionMatrix();
+  const t = ((now || 0) * 0.00045) % 1;
+  for (const p of pulses) {
+    const active = p.dot.visible && p.hotSteps.has(current);
+    p.dot.visible = active;
+    if (active) p.dot.position.copy(p.curve.getPointAt(t));
+  }
+  if (motorShaftGroup && (spinning || current === 2 || current === 4)) {
+    motorShaftGroup.rotation.x += spinning ? 0.18 : 0.05;
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+showStep(0);
+animate();
+</script>
+</body>
+</html>

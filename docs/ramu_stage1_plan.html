@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Ramu Stage 1 — Plan</title>
+<style>
+  :root {
+    --bg: #171614;
+    --panel: #221f1c;
+    --line: #3a342c;
+    --text: #ece7df;
+    --muted: #a39b90;
+    --accent: #e08a3c;
+    --ok: #8fbf7a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 "Iowan Old Style", Palatino, Georgia, serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 20px 64px; }
+  h1 { font-size: 32px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  h2 { font-size: 20px; margin: 0 0 8px; }
+  p { margin: 0 0 10px; }
+  a { color: var(--accent); }
+  .lead { color: var(--muted); margin-bottom: 22px; }
+  .now { border: 1px solid var(--accent); background: #2a2118; border-radius: 12px; padding: 14px 16px; margin-bottom: 22px; }
+  .now strong { color: var(--accent); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 14px; }
+  .when { color: var(--accent); font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; margin: 0 0 4px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin: 0 0 6px; }
+  .guide { margin-top: 10px; }
+  .wait { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 15px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ramu, Stage 1 plan</h1>
+  <p class="lead">Build order from 19 Dec 2026, matched to the parts already here and the delivery dates. Each stage points at the matching step in the <a href="ramu_assembly_guide.html">assembly guide</a>.</p>
+
+  <div class="now">
+    <strong>Now:</strong> solder the ESP32-S3 perfboard. Power it from USB only. Open <a href="ramu_assembly_guide.html#step-3">assembly step 3, Perfboard socket</a>.
+  </div>
+
+  <section>
+    <p class="when">Already here</p>
+    <h2>What this plan uses</h2>
+    <ul>
+      <li>Main Robu box, including the ESP32-S3, sensors, drivers, battery, charger, wheels, and the two 1 m 2020 bars.</li>
+      <li>Three RMCS-3071 encoder motors, delivered 19 Dec.</li>
+      <li>PLA prints, including the dock, sensor bay, deck, and bumper.</li>
+      <li>PETG battery tray, charge block, and both spring plungers.</li>
+      <li>Perfboards, pin headers, copper sheet, Velcro, 2.5 sq mm wire, M6 ring lugs, and the mitre saw.</li>
+    </ul>
+  </section>
+
+  <section>
+    <p class="when">Saturday 19 Dec, now</p>
+    <h2>1. Perfboard and sensors</h2>
+    <ul>
+      <li>Finish soldering the ESP32-S3 onto the perfboard. Match the printed pin names.</li>
+      <li>USB power only. First scan: TCA9548A, one GY-521, and one VL53L0X.</li>
+      <li>Then add the other five VL53L0X boards, the ultrasonic sensor, and the three bumper switches.</li>
+      <li>Leave the motors, battery, and charger disconnected.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-1">step 1, ESP32 on the deck</a> · <a href="ramu_assembly_guide.html#step-2">step 2, one distance sensor</a> · <a href="ramu_assembly_guide.html#step-3">step 3, perfboard socket</a> · <a href="ramu_assembly_guide.html#step-11">step 11, eyes and the bumper</a></p>
+  </section>
+
+  <section>
+    <p class="when">Sunday 20 Dec</p>
+    <h2>2. Cut the aluminum and test the motors</h2>
+    <ul>
+      <li>Cut the two 1 m 2020 bars into 2 × 440 mm rails and 3 × 320 mm crossbars.</li>
+      <li>Bench-test each RMCS-3071 with the wheel off and the motor held still.</li>
+      <li>Check the encoder wire colors on the motor before connecting it. The product page and the old PDF disagree.</li>
+      <li>Use one BTS7960, the 12 V battery, and a fuse. Confirm each motor spins both ways and the encoder count changes.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-5">step 5, five straight bars</a> · <a href="ramu_assembly_guide.html#step-7">step 7, three wheels</a></p>
+  </section>
+
+  <section>
+    <p class="when">Monday 21 Dec</p>
+    <h2>3. Charge block</h2>
+    <p class="wait">Arriving: N52 magnets, wall screws and plugs, copper stripboards, 0.1 µF capacitors, M4 wing nuts.</p>
+    <ul>
+      <li>Cut two 35 × 18 mm plates from the copper sheet.</li>
+      <li>Glue one 8 × 3 mm magnet into the charge block, 0.5 mm below the fin.</li>
+      <li>Fit the copper plates. Leave the charge wires open until the dock test.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-9">step 9, charge block</a></p>
+  </section>
+
+  <section>
+    <p class="when">Wednesday 23 Dec</p>
+    <h2>4. M3 nuts</h2>
+    <p class="wait">Arriving: M3 hex nuts and 0.33 µF capacitors.</p>
+    <ul>
+      <li>Use the M3 nuts on the sensor boards, motor pods, and later on the plunger flanges.</li>
+      <li>Keep the 0.33 µF capacitors for the dock L7812 regulator.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-10">step 10, front deck</a> · <a href="ramu_assembly_guide.html#step-13">step 13, wall dock</a></p>
+  </section>
+
+  <section>
+    <p class="when">Thursday 24 Dec</p>
+    <h2>5. Springs and dome nuts</h2>
+    <p class="wait">Arriving: compression springs and the M6 stainless dome nuts.</p>
+    <ul>
+      <li>Snip two 25 mm pieces from the 8 mm spring. The 6 mm spring is too small for the M6 rod.</li>
+      <li>Dry-fit one spring in each printed plunger.</li>
+      <li>Wait for Saturday before cutting the rods.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-13">step 13, wall dock</a></p>
+  </section>
+
+  <section>
+    <p class="when">Saturday 26 Dec</p>
+    <h2>6. Dock plungers</h2>
+    <p class="wait">Arriving: SS304 M6 hex nuts and the M6 × 100 mm SS304 threaded rods. The order confirmation shows a 2 on the rod pack. If that is quantity 2, you have 4 rods. Two rods are enough.</p>
+    <ul>
+      <li>Thread one dome nut and one hex nut onto a rod before cutting. Both must spin on freely.</li>
+      <li>Dome nut on the robot-facing end. Two jam nuts and an M6 ring lug on the back.</li>
+      <li>Measure the dome nut. Leave about 6 mm between the back of the nut and the flange so the spring can compress. Set the ground tip 6 mm further out than the positive tip.</li>
+      <li>Trim each rod so about 2 mm shows past the rear nuts. A full 100 mm rod reaches the charger.</li>
+      <li>Dry-fit the dock. The SS-5GL must click only after the springs have compressed 4 mm. Keep the charger unplugged.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-4">step 4, dock dry fit</a> · <a href="ramu_assembly_guide.html#step-13">step 13, wall dock</a></p>
+  </section>
+
+  <section>
+    <p class="when">After the remaining PETG prints</p>
+    <h2>7. Frame and wheels</h2>
+    <ul>
+      <li>Confirm the motor pods, saddle, rear corners, and camera post are printed.</li>
+      <li>Bolt the rails, crossbars, saddle, floor tile, motor pods, rear corners, and battery tray.</li>
+      <li>Fit the hubs and omni wheels. Mount the sensor deck, bumper, camera post, and charge block.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-6">step 6, square it</a> · <a href="ramu_assembly_guide.html#step-7">step 7, three wheels</a> · <a href="ramu_assembly_guide.html#step-8">step 8, rear and the battery</a> · <a href="ramu_assembly_guide.html#step-12">step 12, camera post and phone</a></p>
+  </section>
+
+  <section>
+    <p class="when">After the frame stands</p>
+    <h2>8. First drive</h2>
+    <ul>
+      <li>Wire the e-stop so it cuts motor power.</li>
+      <li>Set the XL4015 to 5.05 V with a meter before the ESP32 is connected.</li>
+      <li>Drive slowly. Confirm forward, strafe, and spin.</li>
+      <li>Confirm the bumper and the cliff sensors stop the robot.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-8">step 8, rear and the battery</a> · <a href="ramu_assembly_guide.html#step-10">step 10, front deck</a> · <a href="ramu_assembly_guide.html#step-11">step 11, eyes and the bumper</a></p>
+  </section>
+
+  <section>
+    <p class="when">Last</p>
+    <h2>9. Dock power test</h2>
+    <ul>
+      <li>Mount the dock on the wall with the charger unplugged.</li>
+      <li>Check that both dome tips touch the copper plates and that the switch clicks after the springs compress.</li>
+      <li>Then plug the charger in. The dock contacts must stay at 0 V until the reed switch and the plunger switch are both closed.</li>
+    </ul>
+    <p class="guide">Guide: <a href="ramu_assembly_guide.html#step-13">step 13, wall dock</a></p>
+  </section>
+
+  <section>
+    <p class="when">Delivery dates</p>
+    <h2>What arrives when</h2>
+    <table>
+      <tr><th>Date</th><th>Parts</th></tr>
+      <tr><td>Monday 21 Dec</td><td>N52 magnets, wall screws, stripboards, 0.1 µF capacitors, M4 wing nuts</td></tr>
+      <tr><td>Wednesday 23 Dec</td><td>M3 nuts, 0.33 µF capacitors</td></tr>
+      <tr><td>Thursday 24 Dec</td><td>Springs, M6 dome nuts</td></tr>
+      <tr><td>Saturday 26 Dec</td><td>M6 hex nuts, M6 threaded rods</td></tr>
+    </table>
+  </section>
+</main>
+</body>
+</html>

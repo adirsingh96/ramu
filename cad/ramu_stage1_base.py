@@ -28,11 +28,13 @@ from build123d import (
     Color,
     Compound,
     Cylinder,
+    GeomType,
     Plane,
     Polygon,
     Pos,
     Rot,
     Vector,
+    chamfer,
     export_step,
     export_stl,
     extrude,
@@ -64,9 +66,9 @@ M3_CLR, M4_CLR, M5_CLR, M6_CLR = 3.4, 4.4, 5.4, 6.5
 PHONE_W, PHONE_H, PHONE_T = 73.3, 158.3, 8.2       # OnePlus Nord (universal clamp fits 64..88 mm wide, 7..15 mm thick!)
 BATT_H = 100.0
 
-# Stage-1 Camera Post (212 mm tall <= 220 bed). Phone clamp bolts to the top; no laptop under it.
-CAM_POST_Z0 = 148.0               # Engages 20 mm inside PETG_Mast_BaseSaddle sleeve (Z=130..168)
-CAM_POST_Z1 = 360.0               # Total height = 212 mm (fits 220x220 bed!)
+# Stage-1 Camera Post (219 mm tall <= 220 bed). Phone clamp bolts to the top; no laptop under it.
+CAM_POST_Z0 = 141.0               # Engages 27 mm inside PETG_Mast_BaseSaddle sleeve (Z=130..168); 9.75 mm under M6 bolt
+CAM_POST_Z1 = 360.0               # Total height = 219 mm (fits 220x220 bed!)
 
 # Visual Palette
 COL_AL     = Color(0.76, 0.79, 0.83)
@@ -156,6 +158,126 @@ def tag(shape, name, color):
     return shape
 
 
+def _faces_of_edge(part, edge):
+    found = []
+    for face in part.faces():
+        for face_edge in face.edges():
+            if face_edge.wrapped.IsSame(edge.wrapped):
+                found.append(face)
+                break
+    return found
+
+
+def _hole_zones(part):
+    zones = []
+    for edge in part.edges():
+        if edge.geom_type != GeomType.CIRCLE:
+            continue
+        bb = edge.bounding_box()
+        radius = 0.5 * max(bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, bb.max.Z - bb.min.Z)
+        zones.append((bb.center(), radius))
+    return zones
+
+
+def _in_box(point, box, pad):
+    x1, y1, z1, x2, y2, z2 = box
+    return (x1 - pad) <= point.X <= (x2 + pad) and (y1 - pad) <= point.Y <= (y2 + pad) and (z1 - pad) <= point.Z <= (z2 + pad)
+
+
+def _near_hole(edge, holes):
+    samples = [edge.position_at(t) for t in (0.08, 0.5, 0.92)]
+    for point in samples:
+        for center, radius in holes:
+            if (point - center).length < radius + 3.5:
+                return True
+    return False
+
+
+def strength_chamfer(part, name, keepouts, length=1.2, min_area=45.0, min_len=8.0):
+    """Add a 45° brace on inside corners. Outside edges and fit surfaces stay sharp."""
+    holes = _hole_zones(part)
+    boxes = keepouts.get(name, ())
+    chosen = []
+    for edge in part.edges():
+        if edge.geom_type != GeomType.LINE or edge.length < min_len:
+            continue
+        if _near_hole(edge, holes):
+            continue
+        midpoint = edge.position_at(0.5)
+        if any(_in_box(midpoint, box, 0.8) for box in boxes):
+            continue
+        faces = _faces_of_edge(part, edge)
+        if len(faces) != 2:
+            continue
+        if faces[0].geom_type != GeomType.PLANE or faces[1].geom_type != GeomType.PLANE:
+            continue
+        areas = (faces[0].area, faces[1].area)
+        if min(areas) < min_area:
+            continue
+        normal_a = faces[0].normal_at(midpoint)
+        normal_b = faces[1].normal_at(midpoint)
+        if abs(normal_a.dot(normal_b)) > 0.35:
+            continue
+        score = normal_a.cross(edge.tangent_at(0.5)).dot(normal_b)
+        if score > -0.3:
+            continue
+        chosen.append(edge)
+    if not chosen:
+        return part, 0
+    before = part.volume
+    try:
+        braced = chamfer(chosen, length)
+    except ValueError:
+        braced = part
+        done = 0
+        for _ in range(len(chosen)):
+            pending = []
+            for edge in braced.edges():
+                if edge.geom_type != GeomType.LINE or edge.length < min_len:
+                    continue
+                if _near_hole(edge, _hole_zones(braced)):
+                    continue
+                midpoint = edge.position_at(0.5)
+                if any(_in_box(midpoint, box, 0.8) for box in boxes):
+                    continue
+                faces = _faces_of_edge(braced, edge)
+                if len(faces) != 2:
+                    continue
+                if faces[0].geom_type != GeomType.PLANE or faces[1].geom_type != GeomType.PLANE:
+                    continue
+                if min(faces[0].area, faces[1].area) < min_area:
+                    continue
+                normal_a = faces[0].normal_at(midpoint)
+                normal_b = faces[1].normal_at(midpoint)
+                if abs(normal_a.dot(normal_b)) > 0.35:
+                    continue
+                if normal_a.cross(edge.tangent_at(0.5)).dot(normal_b) > -0.3:
+                    continue
+                pending.append(edge)
+            if not pending:
+                break
+            pending.sort(key=lambda item: item.length, reverse=True)
+            applied = False
+            for edge in pending:
+                try:
+                    braced = chamfer([edge], length)
+                    done += 1
+                    applied = True
+                    break
+                except ValueError:
+                    continue
+            if not applied:
+                break
+        if done == 0:
+            return part, 0
+        print(f"  [chamfer] {name}: {done} braces, one at a time")
+        assert braced.volume + 1.0 >= before, f"{name} chamfer removed material"
+        return braced, done
+    print(f"  [chamfer] {name}: {len(chosen)} braces, +{braced.volume - before:.0f} mm³")
+    assert braced.volume + 1.0 >= before, f"{name} chamfer removed material"
+    return braced, len(chosen)
+
+
 # =============================================================================
 # 3. BUILD STAGE-1 AUTONOMOUS BASE + CAMERA LOCALIZATION + ZERO-VOLT DOCK
 # =============================================================================
@@ -235,7 +357,7 @@ def build_stage1():
     printable["PLA_Phone_Clamp_Base"] = phone_base
 
     # Sliding Right Jaw (positioned at Y = -34.5..-30.5 for OnePlus Nord 73.3 mm; slides to fit 64..88 mm!)
-    phone_jaw = box_from_bounds(ph_x0 + 28.5, -44.0, ph_z_base + 32.0, ph_x0 + 31.5, -34.5, ph_z_base + 53.0)
+    phone_jaw = box_from_bounds(ph_x0 + 28.5, -46.0, ph_z_base + 32.0, ph_x0 + 31.5, -34.5, ph_z_base + 53.0)
     phone_jaw += box_from_bounds(ph_x0 + 28.5, -34.5, ph_z_base + 6.5, ph_x0 + 44.5, -30.5, ph_z_base + 84.0)
     phone_jaw -= Pos(ph_x0 + 30.0, -39.0, ph_z_base + 42.5) * Rot(0, 90, 0) * Cylinder(M4_CLR * 0.5, 10.0)
     phone_jaw = tag(phone_jaw, "PLA_Phone_Clamp_Jaw", COL_PETG)
@@ -258,8 +380,8 @@ def build_stage1():
         # RMCS-3070: the 6 mm shaft is 7 mm off the Ø37 mm gearbox center.
         gb_z = WHEEL_R + 7.0
         hardware.append(tag(oriented_cyl(w_in, w_out, WHEEL_DIA), f"OmniWheel_100mm_{wname}", COL_WHEEL))
-        # EasyMech hub: OD 59 mm, length 31 mm, 6 mm bore. Sits on the 30 mm shaft, just outboard of the screw heads.
-        hardware.append(tag(oriented_cyl((ux * 169.0, uy * 169.0, WHEEL_R), (ux * 200.0, uy * 200.0, WHEEL_R), 59.0), f"Hub_6mm_{wname}", COL_AL))
+        # EasyMech hub: OD 59 mm, length 31 mm, 6 mm bore. Sits on the 30 mm shaft (r=172..203), 1 mm clear of the 6 mm pod faceplate (r=165..171).
+        hardware.append(tag(oriented_cyl((ux * 172.0, uy * 172.0, WHEEL_R), (ux * 203.0, uy * 203.0, WHEEL_R), 59.0), f"Hub_6mm_{wname}", COL_AL))
         # RMCS-3070: 87 mm body without the shaft, gearbox face at radius 165 mm, Ø37 mm.
         hardware.append(tag(oriented_cyl((ux * 78.0, uy * 78.0, gb_z), (ux * 165.0, uy * 165.0, gb_z), 37.0), f"RMCS3070_{wname}", COL_STEEL))
 
@@ -269,49 +391,57 @@ def build_stage1():
             pod_holes = [(XBAR_MBACK_X, sign * 118.0, M5_CLR), (XBAR_MBACK_X, sign * 150.0, M5_CLR),
                          (XBAR_MFRONT_X, sign * 118.0, M5_CLR), (XBAR_MFRONT_X, sign * 150.0, M5_CLR)]
             pod = box_xy_holes(25.0, y_lo, XBAR_Z0 - 8.0, 112.0, y_hi, XBAR_Z0, pod_holes)
-            pod += poly_xz([(45.0, RAIL_Z0), (85.0, RAIL_Z0), (85.0, XBAR_Z0 - 8.0), (45.0, XBAR_Z0 - 8.0)], sign * 104.0, 8.0, [(55.0, 96.0, M5_CLR), (75.0, 96.0, M5_CLR)])
+            pod += poly_xz([(45.0, RAIL_Z0), (85.0, RAIL_Z0), (85.0, XBAR_Z0), (45.0, XBAR_Z0)], sign * 104.0, 8.0, [(55.0, 100.0, M5_CLR), (75.0, 100.0, M5_CLR)])
+            # Ø10.5 mm bolt-head relief on the outer side of the 8 mm ear so M5 Allen heads clear the Z=102 top flange
+            for hx in (55.0, 75.0):
+                pod -= Pos(hx, sign * 116.0, 100.0) * Rot(90, 0, 0) * Cylinder(5.25, 16.0)
         else:
             pod_holes = [(XBAR_REAR_X, -45.0, M5_CLR), (XBAR_REAR_X, 45.0, M5_CLR)]
-            pod = box_xy_holes(-225.0, -80.0, XBAR_Z0 - 8.0, -168.0, 80.0, XBAR_Z0, pod_holes)
+            pod = box_xy_holes(-225.0, -80.0, XBAR_Z0 - 8.0, -152.0, 80.0, XBAR_Z0, pod_holes)
             for cy in (-76.0, 76.0):
-                pod += poly_xz([(-205.0, RAIL_Z0), (-168.0, RAIL_Z0), (-168.0, XBAR_Z0 - 8.0), (-205.0, XBAR_Z0 - 8.0)], cy, 8.0, [(-186.0, 96.0, M5_CLR)])
+                pod += poly_xz([(-205.0, RAIL_Z0), (-152.0, RAIL_Z0), (-152.0, XBAR_Z0), (-205.0, XBAR_Z0)], cy, 8.0, [(-186.0, 100.0, M5_CLR)])
+                # Ø10.5 mm bolt-head relief on the inner side of the 8 mm ear so M5 Allen heads clear the Z=102 top flange
+                pod -= Pos(-186.0, (64.0 if cy > 0 else -64.0), 100.0) * Rot(90, 0, 0) * Cylinder(5.25, 16.0)
         for hx, hy, _ in pod_holes:
             hole_audit.append((f"PETG_MotorPod_{wname}", hx, hy))
 
-        fp_pts = [(pcx + ux * dr + tx * dt, pcy + uy * dr + ty * dt) for dr, dt in ((6.0, -24.0), (13.0, -24.0), (13.0, 24.0), (6.0, 24.0))]
-        with BuildPart() as bp_fp:
-            with BuildSketch(Plane.XY.offset(32.0)):
-                Polygon(*fp_pts, align=None)
-            extrude(amount=XBAR_Z0 - 8.0 - 32.0)
-        pod += bp_fp.part
-        for side_t in (-21.0, 21.0):
-            rib_pts = [(pcx + ux * dr + tx * dt, pcy + uy * dr + ty * dt) for dr, dt in ((-26.0, side_t - 3.0), (7.5, side_t - 3.0), (7.5, side_t + 3.0), (-26.0, side_t + 3.0))]
-            with BuildPart() as bp_r:
-                with BuildSketch(Plane.XY.offset(76.0)):
-                    Polygon(*rib_pts, align=None)
-                extrude(amount=XBAR_Z0 - 8.0 - 76.0)
-            pod += bp_r.part
-
-        # RMCS-3070 face: 6x M3 on Ø31 mm PCD, 7 mm above the 6 mm shaft. Hub pocket is Ø62 x 33 mm.
+        # 6 mm thick motor faceplate at r = 165..171 (flush against RMCS-3070 gearbox face at r=165, 1 mm clear of EasyMech hub at r=172).
         face_r = 165.0
-        pod += oriented_cyl((ux * (face_r - 8.0), uy * (face_r - 8.0), gb_z),
-                            (ux * (face_r + 4.0), uy * (face_r + 4.0), gb_z), 50.0)
-        pod -= oriented_cyl((ux * (face_r - 10.0), uy * (face_r - 10.0), WHEEL_R),
-                            (ux * (face_r + 40.0), uy * (face_r + 40.0), WHEEL_R), 8.0)
-        pod -= oriented_cyl((ux * (face_r + 5.0), uy * (face_r + 5.0), WHEEL_R),
-                            (ux * (face_r + 38.0), uy * (face_r + 38.0), WHEEL_R), 62.0)
-        gb_a, gb_b = (ux * (face_r - 2.0), uy * (face_r - 2.0), gb_z), (ux * (face_r + 6.0), uy * (face_r + 6.0), gb_z)
+        fp_pts = [(ux * r + tx * dt, uy * r + ty * dt) for r, dt in ((face_r, -28.0), (face_r + 6.0, -28.0), (face_r + 6.0, 28.0), (face_r, 28.0))]
+        with BuildPart() as bp_fp:
+            with BuildSketch(Plane.XY.offset(30.0)):
+                Polygon(*fp_pts, align=None)
+            extrude(amount=XBAR_Z0 - 8.0 - 30.0)
+        pod += bp_fp.part
+        # Twin 6 mm side gussets at |t| = 22..28 (clear of Ø37 motor body at |t| <= 18.5) + top bridge above motor (Z = 78..102).
+        rib_r0 = 142.0 if wname in ("M1_FrontLeft", "M2_FrontRight") else 152.0
+        for side_t in (-25.0, 25.0):
+            rib_pts = [(ux * r + tx * dt, uy * r + ty * dt) for r, dt in ((rib_r0, side_t - 3.0), (face_r + 2.0, side_t - 3.0), (face_r + 2.0, side_t + 3.0), (rib_r0, side_t + 3.0))]
+            with BuildPart() as bp_r:
+                with BuildSketch(Plane.XY.offset(42.0)):
+                    Polygon(*rib_pts, align=None)
+                extrude(amount=XBAR_Z0 - 8.0 - 42.0)
+            pod += bp_r.part
+        top_pts = [(ux * r + tx * dt, uy * r + ty * dt) for r, dt in ((rib_r0, -28.0), (face_r + 6.0, -28.0), (face_r + 6.0, 28.0), (rib_r0, 28.0))]
+        with BuildPart() as bp_top:
+            with BuildSketch(Plane.XY.offset(78.0)):
+                Polygon(*top_pts, align=None)
+            extrude(amount=XBAR_Z0 - 8.0 - 78.0)
+        pod += bp_top.part
+
+        # RMCS-3070 face: Ø13 shaft/pilot bore at WHEEL_R=50, 6x M3 on Ø31 mm PCD around gb_z=57 with Ø6.4x3.2 counterbores so M3x6/M3x8 heads sit flush inside r=171.
+        pod -= oriented_cyl((ux * (face_r - 2.0), uy * (face_r - 2.0), WHEEL_R),
+                            (ux * (face_r + 8.0), uy * (face_r + 8.0), WHEEL_R), 13.0)
+        gb_a, gb_b = (ux * (face_r - 2.0), uy * (face_r - 2.0), gb_z), (ux * (face_r + 8.0), uy * (face_r + 8.0), gb_z)
+        cb_a, cb_b = (ux * (face_r + 2.8), uy * (face_r + 2.8), gb_z), (ux * (face_r + 8.0), uy * (face_r + 8.0), gb_z)
         t_dir, z_dir = Vector(tx, ty, 0.0), Vector(0.0, 0.0, 1.0)
         for k in range(6):
             ang = math.radians(k * 60.0)
             off = t_dir * (15.5 * math.cos(ang)) + z_dir * (15.5 * math.sin(ang))
             pod -= oriented_cyl((gb_a[0] + off.X, gb_a[1] + off.Y, gb_a[2] + off.Z),
                                 (gb_b[0] + off.X, gb_b[1] + off.Y, gb_b[2] + off.Z), M3_CLR)
-        # Stay one solid after the hub pocket: a post inboard of the hub, then a bar above it.
-        pod += oriented_cyl((ux * (face_r - 6.0), uy * (face_r - 6.0), gb_z),
-                            (ux * (face_r - 6.0), uy * (face_r - 6.0), 108.0), 14.0)
-        pod += oriented_cyl((ux * (face_r - 6.0), uy * (face_r - 6.0), 100.0),
-                            (ux * (face_r + 24.0), uy * (face_r + 24.0), 100.0), 12.0)
+            pod -= oriented_cyl((cb_a[0] + off.X, cb_a[1] + off.Y, cb_a[2] + off.Z),
+                                (cb_b[0] + off.X, cb_b[1] + off.Y, cb_b[2] + off.Z), 6.4)
         pod = tag(pod, f"PETG_MotorPod_{wname}", COL_PETG)
         structural.append(pod)
         if wname != "M2_FrontRight":
@@ -327,14 +457,17 @@ def build_stage1():
             hole_audit.append((rname, hx, hy))
         rc = box_xy_holes(-225.0, y_in, 104.0, -205.0, y_out, XBAR_Z0, rc_holes)
         rc += box_from_bounds(-205.0, y_in, 104.0, -110.0, y_out, 116.0)
-        rc += poly_xz([(-205.0, RAIL_Z0), (-110.0, RAIL_Z0), (-110.0, 104.0), (-205.0, 104.0)], sign * 104.0, 8.0, [(-185.0, 97.0, M5_CLR), (-130.0, 97.0, M5_CLR)])
+        rc += poly_xz([(-205.0, RAIL_Z0), (-110.0, RAIL_Z0), (-110.0, XBAR_Z0), (-205.0, XBAR_Z0)], sign * 104.0, 8.0, [(-185.0, 100.0, M5_CLR), (-130.0, 100.0, M5_CLR)])
+        for hx in (-185.0, -130.0):
+            rc -= Pos(hx, sign * 116.0, 100.0) * Rot(90, 0, 0) * Cylinder(5.25, 16.0)
         cy_a, cy_b = min(sign * 160.0, sign * 176.0), max(sign * 160.0, sign * 176.0)
         by_a, by_b = min(sign * 136.0, sign * 176.0), max(sign * 136.0, sign * 176.0)
         rc += box_from_bounds(-225.0, cy_a, XBAR_Z0, -205.0, cy_b, 156.0)
         rc += box_from_bounds(-225.0, by_a, DECK_TOP_Z, -195.0, by_b, 156.0)
         if "EStop" in rname:
-            # LA38-11ZS publishes a 22 mm panel cutout. The body hangs below the 12 mm shelf.
+            # LA38-11ZS publishes a 22 mm panel cutout for 1-6 mm panels; counterbore underside 7.5 mm (leaving 4.5 mm top lip) so stock lock nut threads on cleanly.
             rc -= Pos(-145.0, sign * 148.0, 110.0) * Cylinder(11.25, 24.0)
+            rc -= Pos(-145.0, sign * 148.0, 107.75) * Cylinder(18.0, 7.6)
         rc = tag(rc, rname, COL_PETG)
         structural.append(rc)
         printable[rname] = rc
@@ -344,8 +477,8 @@ def build_stage1():
     for hx, hy, _ in bt_holes:
         hole_audit.append(("PETG_Battery_Ballast_Tray", hx, hy))
     batt_tray = box_xy_holes(-205.0, -100.0, XBAR_Z0, -98.5, 100.0, XBAR_Z0 + 6.0, bt_holes)
-    for wx1, wy1, wx2, wy2 in ((-205.0, -81.0, -202.25, 81.0), (-101.25, -81.0, -98.5, 81.0),
-                               (-205.0, -81.0, -98.5, -78.0),  (-205.0,  78.0, -98.5, 81.0)):
+    for wx1, wy1, wx2, wy2 in ((-205.0, -81.5, -201.0, 81.5), (-102.5, -81.5, -98.5, 81.5),
+                               (-205.0, -81.5, -98.5, -77.0), (-205.0,  77.0, -98.5, 81.5)):
         batt_tray += box_from_bounds(wx1, wy1, XBAR_Z0 + 6.0, wx2, wy2, XBAR_Z0 + 34.0)
     # Velcro slots for the 145 x 75 x 115 mm pack. The 145 mm side runs along Y.
     batt_tray -= box_from_bounds(-176.0, -83.0, 124.0, -152.0, 83.0, 136.0)
@@ -359,11 +492,18 @@ def build_stage1():
     cp_blk += box_from_bounds(-245.0, -14.0, XBAR_Z0, -241.0, 14.0, DECK_TOP_Z + 2.0)
     # Opens on the rear face (X=-245) and stops 3.5 mm in, so the 3 mm magnet sits 0.5 mm recessed.
     cp_blk -= Pos(-243.45, 0.0, 121.0) * Rot(0, 90, 0) * Cylinder(4.2, 3.9)
-    # 2x M5 rear T-slot mounting holes (Y=+-70, Z=120) + 4x M3 copper plate terminal holes
+    # 2x M5 rear T-slot mounting holes (Y=+-70, Z=120) w/ 3 mm counterbore so M5x20 gets 7 mm engagement + flush heads
     for hy in (-70.0, 70.0):
         cp_blk -= Pos(-233.0, hy, 120.0) * Rot(0, 90, 0) * Cylinder(M5_CLR * 0.5, 22.0)
+        cp_blk -= Pos(-239.5, hy, 120.0) * Rot(0, 90, 0) * Cylinder(4.8, 3.4)
+    # Two isolated top-opening terminal pockets (X=-236..-228, 8 mm deep) for M3 nuts + M3 ring lugs + 2.5 sq.mm wires!
+    # Leaves a 5 mm front wall behind each copper plate and a 3 mm solid insulating back wall (X=-228..-225) shielding the 2020 aluminum bar.
+    for sign in (1.0, -1.0):
+        ya, yb = min(sign * 23.0, sign * 56.0), max(sign * 23.0, sign * 56.0)
+        cp_blk -= box_from_bounds(-236.0, ya, 115.0, -228.0, yb, DECK_TOP_Z + 3.0)
+    # 4x M3 copper plate terminal holes (only through the 5 mm front wall into the insulated pockets!)
     for hy in (-50.0, -29.0, 29.0, 50.0):
-        cp_blk -= Pos(-233.0, hy, 121.0) * Rot(0, 90, 0) * Cylinder(M3_CLR * 0.5, 22.0)
+        cp_blk -= Pos(-238.5, hy, 121.0) * Rot(0, 90, 0) * Cylinder(M3_CLR * 0.5, 8.0)
     cp_blk = tag(cp_blk, "PETG_Robot_ChargePad_Block", COL_PETG)
     structural.append(cp_blk)
     printable["PETG_Robot_ChargePad_Block"] = cp_blk
@@ -374,24 +514,61 @@ def build_stage1():
     fd_holes = [(120.0, RAIL_Y, M5_CLR), (200.0, RAIL_Y, M5_CLR), (120.0, -RAIL_Y, M5_CLR), (200.0, -RAIL_Y, M5_CLR)]
     for hx, hy, _ in fd_holes:
         hole_audit.append(("PLA_Front_Electronics_Deck", hx, hy))
-    front_deck = box_xy_holes(107.0, -100.0, XBAR_Z0, 214.0, 100.0, XBAR_Z0 + 5.8, fd_holes)
-    deck_z = XBAR_Z0 + 5.8
-    # Three IBT-2 boards, each 50 x 50 mm, M3 holes on a 40 mm square.
-    for bx, by in ((137.0, 57.0), (137.0, 0.0), (137.0, -57.0)):
-        front_deck += box_from_bounds(bx - 27.0, by - 27.0, deck_z, bx + 27.0, by + 27.0, deck_z + 2.0)
+    front_deck = box_xy_holes(107.0, -100.0, XBAR_Z0, 214.0, 100.0, XBAR_Z0 + 6.0, fd_holes)
+    # Left outer open-air IMU ear (X=160..192, Y=+100..+119.5 -> total Y=-100..+119.5 = 219.5 mm, clear of Front_Sensor_Bay at X=195 and M1 pod at X<=105)
+    front_deck += box_from_bounds(160.0,  100.0, XBAR_Z0, 192.0,  119.5, XBAR_Z0 + 6.0)
+    deck_z = XBAR_Z0 + 6.0
+
+    def cut_m3_thru_with_nut(part, hx, hy, z_bot, z_top):
+        part -= Pos(hx, hy, 0.5 * (z_bot + z_top)) * Cylinder(M3_CLR * 0.5, (z_top - z_bot) + 2.0)
+        # Underside M3 hex nut pocket (5.8 mm across flats -> circumradius 3.35 mm, 2.6 mm deep)
+        hex_pts = [(3.35 * math.cos(i * math.pi / 3.0), 3.35 * math.sin(i * math.pi / 3.0)) for i in range(6)]
+        with BuildPart() as hex_cut:
+            with BuildSketch(Plane.XY.offset(z_bot - 0.2)):
+                Polygon(*hex_pts)
+            extrude(amount=2.8)
+        part -= Pos(hx, hy, 0.0) * hex_cut.part
+        return part
+
+    # 1) Rear row: Three BTS7960 (IBT-2) boards (50 x 50 mm, M3 holes on 40 x 40 mm square)
+    #    All 12 M3 holes at Y=+-77..+-37 are inside the open gap between 2020 rails (Y=+-80) -> full through-holes + underside M3 nut pockets!
+    for bx, by in ((134.0, 57.0), (134.0, 0.0), (134.0, -57.0)):
+        front_deck += box_from_bounds(bx - 26.0, by - 26.0, deck_z, bx + 26.0, by + 26.0, deck_z + 2.0)
+        # 30 x 30 mm heatsink airflow window directly under the aluminum fins (leaves 5 mm solid border to M3 holes)
+        front_deck -= Pos(bx, by, XBAR_Z0 + 4.0) * Box(30.0, 30.0, 12.0)
         for dx in (-20.0, 20.0):
             for dy in (-20.0, 20.0):
-                front_deck -= Pos(bx + dx, by + dy, deck_z + 1.0) * Cylinder(M3_CLR * 0.5, 8.0)
-    # Robu ESP32-S3 DevKit WROOM-1 N16R8 is 55 x 28 mm and has no mounting holes. Edge cradle, USB toward +X.
-    esp_x0, esp_y0 = 168.0, -14.0
-    front_deck += box_from_bounds(esp_x0 - 2.5, esp_y0 - 2.5, deck_z, esp_x0 + 57.5, esp_y0 + 30.5, deck_z + 6.0)
-    front_deck -= box_from_bounds(esp_x0, esp_y0, deck_z + 1.5, esp_x0 + 55.4, esp_y0 + 28.4, deck_z + 8.0)
-    front_deck -= box_from_bounds(esp_x0 + 52.0, esp_y0 + 6.0, deck_z + 1.5, esp_x0 + 59.0, esp_y0 + 22.0, deck_z + 8.0)
-    # GY-521 is 20.8 x 15.8 mm, two Ø3 holes 15.1 mm apart.
-    imu_x, imu_y = 178.0, 48.0
-    front_deck += box_from_bounds(imu_x - 12.0, imu_y - 10.0, deck_z, imu_x + 12.0, imu_y + 10.0, deck_z + 2.0)
+                front_deck = cut_m3_thru_with_nut(front_deck, bx + dx, by + dy, XBAR_Z0, deck_z + 2.0)
+    # Zip-tie strap slots flanking each BTS7960 along X=134 (all inside Y=+-80 open gap, clear of rails!)
+    for zy in (-77.5, -28.5, 28.5, 77.5):
+        front_deck -= Pos(134.0, zy, XBAR_Z0 + 4.0) * Box(6.0, 3.2, 12.0)
+
+    # 2) Front row: Two 50 x 70 mm Perfboard bays side-by-side (Perfboard #1: ESP32-S3, Perfboard #2: 3.3V/GND rails + Mux/Shifter)
+    #    50 mm along X (163..213), 70 mm along Y (-74..-4 and +4..+74). All 8 holes inside open gap (-80..+80) -> full through-holes!
+    #    3.0 mm raised corner standoffs keep underside solder joints completely clear of the deck.
+    for py_c in (-39.0, 39.0):
+        px_c = 188.0
+        for dx in (-22.0, 22.0):
+            for dy in (-32.0, 32.0):
+                front_deck += Pos(px_c + dx, py_c + dy, deck_z + 1.5) * Cylinder(4.2, 3.0)
+                # Slotted M3 through-hole along Y (+-1.8 mm tolerance for 61..67 mm perfboard hole pitch)
+                for sy in (-1.5, 0.0, 1.5):
+                    front_deck -= Pos(px_c + dx, py_c + dy + sy, 0.5 * (XBAR_Z0 + deck_z + 3.0)) * Cylinder(M3_CLR * 0.5, 11.0)
+                front_deck -= Pos(px_c + dx, py_c + dy, 0.5 * (XBAR_Z0 + deck_z + 3.0)) * Box(M3_CLR, 3.0, 11.0)
+                # Underside recessed nut channel (6.0 mm wide x 9.0 mm long x 2.6 mm deep)
+                front_deck -= Pos(px_c + dx, py_c + dy, XBAR_Z0 + 1.2) * Box(6.0, 9.0, 2.8)
+    # Center wire & zip-tie slot between the two perfboards + outer zip-tie slots (Y=+-76.5, clear of Y=+-80 rails)
+    front_deck -= Pos(188.0, 0.0, XBAR_Z0 + 3.0) * Box(42.0, 5.0, 8.0)
+    for zy in (-76.5, 76.5):
+        for zx in (172.0, 204.0):
+            front_deck -= Pos(zx, zy, XBAR_Z0 + 3.0) * Box(5.0, 3.2, 8.0)
+
+    # 3) Left outer ear (+Y): GY-521 (MPU-6050 IMU, 20.8 x 15.8 mm, 2x M3 15.1 mm apart) -> full through-holes + underside M3 nut pockets!
+    imu_x, imu_y = 176.0, 110.5
+    front_deck += box_from_bounds(imu_x - 12.0, imu_y - 8.5, deck_z, imu_x + 12.0, imu_y + 8.5, deck_z + 2.0)
     for dx in (-7.55, 7.55):
-        front_deck -= Pos(imu_x + dx, imu_y, deck_z + 1.0) * Cylinder(M3_CLR * 0.5, 8.0)
+        front_deck = cut_m3_thru_with_nut(front_deck, imu_x + dx, imu_y, XBAR_Z0, deck_z + 2.0)
+
     front_deck = tag(front_deck, "PLA_Front_Electronics_Deck", COL_PLA_OR)
     structural.append(front_deck)
     printable["PLA_Front_Electronics_Deck"] = front_deck
@@ -410,8 +587,8 @@ def build_stage1():
     #     - 2x Side Perimeter VL53L0X (+-90 deg for omni strafing)
     #     - Floating Front Safety Bumper Bar w/ 3x NC Microswitches -> GPIO 42!
     # -------------------------------------------------------------------------
-    # 1) PLA_Front_Sensor_Bay (mounts flush at X = 215..242 mm + fused side rail ears X = 195..224!)
-    sb = box_from_bounds(215.0, -108.0, RAIL_Z0 - 8.0, 242.0, 108.0, XBAR_Z0 + 2.0)
+    # 1) PLA_Front_Sensor_Bay (mounts flush at X = 215..242 mm + fused side rail ears X = 195..222!)
+    sb = box_from_bounds(215.0, -108.0, RAIL_Z0 - 8.0, 242.0, 108.0, XBAR_Z0 + 6.0)
     for sign in (1.0, -1.0):
         sb += poly_xz([(195.0, RAIL_Z0), (222.0, RAIL_Z0), (222.0, XBAR_Z0), (195.0, XBAR_Z0)],
                       sign * 104.0, 8.0, [(205.0, 100.0, M5_CLR)])
@@ -427,9 +604,10 @@ def build_stage1():
         sb -= oriented_cyl(p0, p1, 10.0)
         # GY-VL53L0X board is 10.5 x 13.3 mm. Seat it in a recess behind the window.
         sb -= box_from_bounds(212.0, sign * 48.5, 93.0, 226.0, sign * 63.5, 107.0)
-    # Cut 2x Downward Cliff VL53L0X optical ports (straight down -Z at X=229, Y=+-82!)
+    # Cut 2x Downward Cliff VL53L0X optical ports (straight down -Z at X=229, Y=+-82) + drop-in board pockets!
     for hy in (-82.0, 82.0):
         sb -= Pos(229.0, hy, 88.0) * Cylinder(5.5, 20.0)
+        sb -= box_from_bounds(222.5, hy - 7.5, 92.0, 235.5, hy + 7.5, XBAR_Z0 + 7.0)
     # Twin guide studs fused 1 mm into SensorBay & engaging PLA_Front_Bumper_Bar at X = 246.0 mm
     for hy in (-40.0, 40.0):
         sb += Pos(243.5, hy, 97.0) * Rot(0, 90, 0) * Cylinder(3.0, 5.0)
@@ -437,14 +615,14 @@ def build_stage1():
     structural.append(sb)
     printable["PLA_Front_Sensor_Bay"] = sb
 
-    # 2) PLA_Front_Bumper_Bar (floating mechanical bumper — open windows clear HC-SR04P & +-30 deg VL53L0X!)
-    bmp = box_from_bounds(246.0, -104.0, 86.0, 254.0, 104.0, 108.0)
-    # Cans are Ø16 on a 26 mm pitch. Leave a center rib so the middle switch has a wall.
+    # 2) PLA_Front_Bumper_Bar (floating mechanical bumper — enclosed top bridge Z=109..113 above HC-SR04P & +-30 deg VL53L0X windows!)
+    bmp = box_from_bounds(246.0, -104.0, 85.0, 254.0, 104.0, 113.0)
+    # Cans are Ø16 on a 26 mm pitch. Leave a center rib so the middle switch has a wall, plus 4 mm solid top bridge.
     for hy in (-13.0, 13.0):
         bmp -= Pos(250.0, hy, 100.0) * Rot(0, 90, 0) * Cylinder(9.0, 16.0)
     for sign in (1.0, -1.0):
         y_a, y_b = min(sign * 52.0, sign * 78.0), max(sign * 52.0, sign * 78.0)
-        bmp -= box_from_bounds(244.0, y_a, 92.0, 256.0, y_b, 108.5)
+        bmp -= box_from_bounds(244.0, y_a, 93.0, 256.0, y_b, 107.0)
     # SS-5GL body is 19.8 x 6.4 x 6.4 mm, lever 14.5 mm. Three pockets, lever slots open forward.
     for sy, sz0 in ((-90.0, 91.0), (0.0, 78.0), (90.0, 91.0)):
         bmp += box_from_bounds(246.0, sy - 12.0, sz0 - 4.0, 260.0, sy + 12.0, sz0 + 12.0)
@@ -457,11 +635,12 @@ def build_stage1():
     # 3) 2x PLA_Side_ToF_Pod_L/R (bolted to Rail_L/R outer side @ X = -35, Y = +-100 for +-90 deg omni strafing!)
     for sside, sign in (("L", 1.0), ("R", -1.0)):
         ya, yb = min(sign * 100.0, sign * 114.0), max(sign * 100.0, sign * 114.0)
-        spod = box_from_bounds(-52.0, ya, RAIL_Z0, -18.0, yb, XBAR_Z0)
+        spod = box_from_bounds(-56.0, ya, RAIL_Z0, -14.0, yb, XBAR_Z0)
         spod -= Pos(-35.0, sign * 107.0, 100.0) * Rot(90, 0, 0) * Cylinder(5.5, 18.0)
-        # 10.5 x 13.3 mm board, seated on the rail side of the pod. The listing gives one 3 mm hole and no pitch.
+        # 10.5 x 13.3 mm board seated on the rail side of the pod, plus bottom wire-exit slot so Dupont leads clear the 2020 rail.
         recess_a, recess_b = sign * 100.0, sign * 102.4
         spod -= box_from_bounds(-41.8, min(recess_a, recess_b), 94.2, -28.2, max(recess_a, recess_b), 105.8)
+        spod -= box_from_bounds(-39.0, min(recess_a, recess_b), RAIL_Z0 - 1.0, -31.0, max(recess_a, recess_b), 95.0)
         spod -= Pos(-46.0, sign * 107.0, 100.0) * Rot(90, 0, 0) * Cylinder(M5_CLR * 0.5, 18.0)
         spod -= Pos(-24.0, sign * 107.0, 100.0) * Rot(90, 0, 0) * Cylinder(M5_CLR * 0.5, 18.0)
         spod = tag(spod, f"PLA_Side_ToF_Pod_{sside}", COL_PLA_OR)
@@ -471,11 +650,12 @@ def build_stage1():
 
     # Sensor PCB Hardware Models (visual confirmation in 3D viewer)
     hardware.append(tag(box_from_bounds(218.0, -22.5, 90.0, 224.0, 22.5, 110.0), "HC_SR04P_FrontGlass_Ultrasonic", COL_BLUE))
-    hardware.append(tag(box_from_bounds(168.0, 14.0, 116.0, 200.0, 36.0, 122.0), "TCA9548A_8Ch_I2C_Mux", COL_BLUE))
+    hardware.append(tag(box_from_bounds(172.0, -62.0, 116.0, 204.0, -40.0, 122.0), "TCA9548A_8Ch_I2C_Mux", COL_BLUE))
     for hy in (-82.0, 82.0):
-        hardware.append(tag(box_from_bounds(223.5, hy - 12.5, 92.5, 234.5, hy + 12.5, 96.0), f"VL53L0X_Cliff_{'L' if hy>0 else 'R'}", COL_RED))
-    for hy in (-112.0, 112.0):
-        hardware.append(tag(box_from_bounds(-47.5, hy - 1.5, 94.5, -22.5, hy + 1.5, 105.5), f"VL53L0X_Side_{'L' if hy>0 else 'R'}", COL_RED))
+        hardware.append(tag(box_from_bounds(223.75, hy - 6.65, 92.5, 234.25, hy + 6.65, 96.0), f"VL53L0X_Cliff_{'L' if hy>0 else 'R'}", COL_RED))
+    for sign in (-1.0, 1.0):
+        ya, yb = min(sign * 100.2, sign * 102.2), max(sign * 100.2, sign * 102.2)
+        hardware.append(tag(box_from_bounds(-41.5, ya, 94.5, -28.5, yb, 105.5), f"VL53L0X_Side_{'L' if sign>0 else 'R'}", COL_RED))
 
     # -------------------------------------------------------------------------
     # E. STAGE-1 ELECTRONICS, BATTERY, IMU & ZERO-VOLT WALL DOCK
@@ -486,9 +666,8 @@ def build_stage1():
 
     for bname, bx, by in (("BTS7960_M1", 137.0, 57.0), ("BTS7960_M2", 137.0, 0.0), ("BTS7960_M3", 137.0, -57.0)):
         hardware.append(tag(box_from_bounds(bx - 25.0, by - 25.0, 118.0, bx + 25.0, by + 25.0, 161.0), bname, COL_AL))
-    hardware.append(tag(box_from_bounds(168.0, -14.0, 118.0, 223.0, 14.0, 132.0), "ESP32_S3_N16R8_55x28", COL_BLUE))
+    hardware.append(tag(box_from_bounds(172.0, -27.5, 118.0, 200.0, 27.5, 132.0), "ESP32_S3_N16R8_55x28", COL_BLUE))
     hardware.append(tag(box_from_bounds(167.6, 40.1, 118.0, 188.4, 55.9, 122.0), "MPU6050_GY521", COL_GREEN))
-    hardware.append(tag(box_from_bounds(156.0, -28.0, 116.0, 206.0, 28.0, 138.0), "Powered_USB3_Hub", COL_WHEEL))
     hardware.append(tag(Pos(-145.0, 148.0, 138.5) * Cylinder(18.0, 44.6), "EStop_Housing", COL_YELLOW))
     hardware.append(tag(Pos(-145.0, 148.0, 171.0) * Cylinder(22.0, 20.0), "Mushroom_EStop_Red", COL_RED))
     hardware.append(tag(box_from_bounds(-242.5,  22.0, 112.0, -241.0,  57.0, 130.0), "Robot_CopperPlate_Pos", COL_COPPER))
@@ -496,49 +675,93 @@ def build_stage1():
     # 8x3 mm N52, 0.5 mm behind the fin face at X=-245.
     hardware.append(tag(Pos(-243.0, 0.0, 121.0) * Rot(0, 90, 0) * Cylinder(4.0, 3.0), "Robot_DockInterlock_Magnet_N52_8x3", COL_STEEL))
 
-    # Printable zero-volt wall dock. Front face is dock_x (toward the robot, +X).
-    # +V dome tip rests 16 mm proud of that face. The GND dome is the same cartridge
-    # with the bolt set 6 mm longer (first-mate / last-break). The SS-5GL lever tip
-    # sits 4 mm behind the +V tip, so it clicks only after the springs have compressed 4 mm.
+    # Printable zero-volt wall dock (2-piece flush tower: front PLA_Dock_Housing + rear PLA_Dock_RearBay).
+    # Front face is dock_x (toward the robot, +X). Total stacked depth = 120 mm (200 x 190 mm flush silhouette).
+    # +V dome tip rests 16 mm proud of dock_x; GND dome is 6 mm longer (first-mate / last-break).
+    # The SS-5GL lever tip sits 4 mm behind the +V tip, clicking only after springs compress 4 mm.
     dock_x = -345.0
     housing = box_from_bounds(dock_x - 40.0, -100.0, 24.0, dock_x, 100.0, 214.0)
-    housing -= box_from_bounds(dock_x - 30.0, -62.0, 24.0, dock_x + 1.0, 62.0, 108.0)  # rear omni wheel arch
+    housing -= box_from_bounds(dock_x - 30.0, -62.0, 24.0, dock_x + 1.0, 62.0, 108.0)  # rear omni wheel arch (10 mm solid back wall shields charger)
     for y in (39.5, -39.5):
         housing -= Pos(dock_x - 12.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(8.2, 24.6)  # Ø16.4 cartridge socket
         for dy in (-12.2, 12.2):
-            housing -= Pos(dock_x - 4.0, y + dy, 121.0) * Rot(0, 90, 0) * Cylinder(1.4, 12.0)  # M3 pilots
+            # M3 clearance hole (Ø3.4) through 6 mm front wall into a rear-accessible M3 nut pocket -> fits M3x12 + M3 hex nut (zero plastic threads!)
+            housing -= Pos(dock_x - 4.0, y + dy, 121.0) * Rot(0, 90, 0) * Cylinder(M3_CLR * 0.5, 16.0)
+            housing -= box_from_bounds(dock_x - 25.0, y + dy - 3.3, 117.7, dock_x - 6.0, y + dy + 3.3, 124.3)
     housing -= box_from_bounds(dock_x - 16.0, -11.0, 112.0, dock_x - 2.0, 11.0, 130.0)  # SS-5GL body, 19.8 mm across
     housing -= box_from_bounds(dock_x - 2.0, -2.0, 116.0, dock_x + 14.0, 2.0, 126.0)  # 14.5 mm lever through the lip
     housing -= box_from_bounds(dock_x - 28.0, -16.0, 132.0, dock_x - 8.0, 16.0, 148.0)  # MC-38 reed slot
+    # Rear wire & plunger-tail pass-through cavity opening into PLA_Dock_RearBay (zero exposed wires!)
+    housing -= box_from_bounds(dock_x - 41.0, -56.0, 112.0, dock_x - 24.0, 56.0, 150.0)
+    # V-funnel M4 clearance holes + rear-accessible trapped M4 hex nut pockets (fits M4x16 through 8 mm funnel tab + 4.5 mm wall + M4 nut!)
     for sign in (1.0, -1.0):
+        nut_ya, nut_yb = min(sign * 91.5, sign * 95.5), max(sign * 91.5, sign * 95.5)
         for z in (118.0, 132.0):
-            housing -= Pos(dock_x - 7.0, sign * 100.0, z) * Rot(90, 0, 0) * Cylinder(M4_CLR * 0.5, 18.0)
-    for y, z in ((-80.0, 48.0), (80.0, 48.0), (-80.0, 200.0), (80.0, 200.0)):
-        housing -= Pos(dock_x - 20.0, y, z) * Rot(0, 90, 0) * Cylinder(3.25, 46.0)  # wall screws
-    for y in (-30.0, 30.0):
-        housing -= Pos(dock_x - 4.0, y, 206.0) * Rot(0, 90, 0) * Cylinder(M4_CLR * 0.5, 12.0)  # ArUco card
+            housing -= Pos(dock_x - 7.0, sign * 96.0, z) * Rot(90, 0, 0) * Cylinder(M4_CLR * 0.5, 14.0)
+            housing -= box_from_bounds(dock_x - 41.0, nut_ya, z - 4.0, dock_x - 3.0, nut_yb, z + 4.0)
+    # 4x M5 front-to-rear-bay mounting bolts (10 mm flange at back + Ø10.4 counterbore from front -> fits M5x20!)
+    for y, z in ((-82.0, 44.0), (82.0, 44.0), (-82.0, 196.0), (82.0, 196.0)):
+        housing -= Pos(dock_x - 20.0, y, z) * Rot(0, 90, 0) * Cylinder(M5_CLR * 0.5, 46.0)
+        housing -= Pos(dock_x - 15.0, y, z) * Rot(0, 90, 0) * Cylinder(5.2, 31.0)
+    # Top-loading 45° dovetail slide slot on the upper front face (Z = 152..214 mm) for swappable PLA_Dock_ArUco_Tile.
+    # 45° bevel prints 100% support-free when PLA_Dock_Housing lies back-face down on the bed!
+    slot_pts = [
+        (dock_x + 0.5, -30.3),
+        (dock_x - 3.0, -33.8),
+        (dock_x - 3.0,  33.8),
+        (dock_x + 0.5,  30.3),
+    ]
+    with BuildPart() as bp_slot:
+        with BuildSketch(Plane.XY.offset(152.0)):
+            Polygon(*slot_pts, align=None)
+        extrude(amount=62.5)
+    housing -= bp_slot.part
     housing = tag(housing, "PLA_Dock_Housing", COL_PLA)
     dock_parts.append(housing)
     printable["PLA_Dock_Housing"] = housing
 
+    # Swappable slide-in multicolor ArUco tile (OpenCV DICT_4X4_50, ID 0, exact bytes {181, 50}).
+    # Slides down from top (Z=214) into the 45° dovetail slot with 0.35 mm sliding clearance; front white face is flush at dock_x.
+    # Print flat on Bambu P1S (0.2 mm layers): 0.0..2.8 mm White PLA, 1 filament swap at 2.8 mm -> Black PLA (0.4 mm raised cells).
+    aruco_bits_4x4 = (
+        (1, 0, 1, 1),
+        (0, 1, 0, 1),
+        (0, 0, 1, 1),
+        (0, 0, 1, 0),
+    )
+    tile_pts = [
+        (dock_x,       -29.95),
+        (dock_x - 2.8, -32.75),
+        (dock_x - 2.8,  32.75),
+        (dock_x,        29.95),
+    ]
+    with BuildPart() as bp_tile:
+        with BuildSketch(Plane.XY.offset(152.2)):
+            Polygon(*tile_pts, align=None)
+        extrude(amount=61.6)
+    aruco_tile = bp_tile.part
+    aruco_cell = 7.5  # 6x6 black-bordered marker = 45x45 mm centered inside the 60x60 mm white quiet zone
+    aruco_y0 = -4.0 * aruco_cell
+    aruco_z_top = 183.0 + 4.0 * aruco_cell  # 213.0 mm
+    for gr in range(1, 7):
+        for gc in range(1, 7):
+            is_border = gr in (1, 6) or gc in (1, 6)
+            is_black = is_border or (aruco_bits_4x4[gr - 2][gc - 2] == 0)
+            if is_black:
+                cy0 = aruco_y0 + gc * aruco_cell
+                cz1 = aruco_z_top - gr * aruco_cell
+                aruco_tile += box_from_bounds(dock_x - 0.05, cy0, cz1 - aruco_cell, dock_x + 0.4, cy0 + aruco_cell, cz1)
+    aruco_tile = tag(aruco_tile, "PLA_Dock_ArUco_Tile", COL_WHITE)
+    dock_parts.append(aruco_tile)
+    printable["PLA_Dock_ArUco_Tile"] = aruco_tile
+
     def make_spring_plunger(y):
         face = dock_x
         part = Pos(face - 12.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(8.0, 24.0)
-        part += Pos(face + 2.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(16.0, 4.0)
-        part -= Pos(face - 10.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(3.3, 44.0)
-        part -= Pos(face - 6.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(4.6, 20.0)  # Ø9.2 spring bore, 8x25 mm spring
-        af = 10.6  # M6 nut across flats, 0.6 mm clearance
-        r = (af / 2.0) / math.cos(math.pi / 6.0)
-        hex_pts = [
-            (y + r * math.cos(math.radians(60 * i + 30)),
-             121.0 + r * math.sin(math.radians(60 * i + 30)))
-            for i in range(6)
-        ]
-        with BuildPart() as hp:
-            with BuildSketch(Plane.YZ.offset(face - 24.0)):
-                Polygon(*hex_pts, align=None)
-            extrude(amount=6.0)
-        part -= hp.part
+        part += Pos(face + 2.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(18.0, 4.0)
+        part -= Pos(face - 10.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(3.3, 44.0)  # Ø6.6 sliding bore for M6 bolt
+        part -= Pos(face - 6.0, y, 121.0) * Rot(0, 90, 0) * Cylinder(4.6, 20.0)   # Ø9.2 spring bore, 8x25 mm spring
+        # Flat rear face at X=face-24 lets 2x jam-nutted M6 nuts + M6 ring crimp lug slide freely back into the dock cavity!
         for dy in (-12.2, 12.2):
             part -= Pos(face + 2.0, y + dy, 121.0) * Rot(0, 90, 0) * Cylinder(M3_CLR * 0.5, 8.0)
         return part
@@ -563,10 +786,10 @@ def build_stage1():
                 Polygon(*pts, align=None)
             extrude(amount=48.0)
         part = bp.part
-        tab_y0, tab_y1 = sign * 100.2, sign * 120.0
+        tab_y0, tab_y1 = sign * 100.2, sign * 108.2
         part += box_from_bounds(dock_x - 14.0, min(tab_y0, tab_y1), 108.0, dock_x, max(tab_y0, tab_y1), 142.0)
         for z in (118.0, 132.0):
-            part -= Pos(dock_x - 7.0, sign * 110.0, z) * Rot(90, 0, 0) * Cylinder(M4_CLR * 0.5, 28.0)
+            part -= Pos(dock_x - 7.0, sign * 104.2, z) * Rot(90, 0, 0) * Cylinder(M4_CLR * 0.5, 20.0)
         return part
 
     funnel_l = tag(make_vfunnel(1.0), "PLA_Dock_VFunnel_L", COL_PLA)
@@ -574,6 +797,50 @@ def build_stage1():
     dock_parts.extend([funnel_l, funnel_r])
     printable["PLA_Dock_VFunnel_L"] = funnel_l
     printable["PLA_Dock_VFunnel_R"] = funnel_r
+
+    # Flush Rear Charger & Relay Bay (PLA_Dock_RearBay) — stacks directly behind PLA_Dock_Housing!
+    # Outer envelope: 80 x 200 x 190 mm (X = -465..-385, Y = -100..+100, Z = 24..214) -> fits 220x220 bed!
+    # Lower bay (Z=30..132, 152 x 102 x 74 mm) holds the 145x96x70 mm LiFePO4 charger horizontally with dual-side vents.
+    # Upper bay (Z=137..208, 176 x 71 x 74 mm) holds the 12V 30A relay + L7812CV + all internal dock wiring.
+    bay_x0 = dock_x - 120.0  # -465.0 (wall face)
+    bay_x1 = dock_x - 40.0   # -385.0 (mates flush with PLA_Dock_Housing back face)
+    rear_bay = box_from_bounds(bay_x0, -100.0, 24.0, bay_x1, 100.0, 214.0)
+    # Lower charger bay cavity (6 mm back wall, 6 mm floor, 8 mm side walls -> 184 mm wide, 74 mm deep, 102 mm tall)
+    rear_bay -= box_from_bounds(bay_x0 + 6.0, -76.0, 30.0, bay_x1 + 1.0, 76.0, 132.0)
+    # Upper relay & wiring bay cavity (Z = 137..208, 5 mm divider shelf at Z = 132..137)
+    rear_bay -= box_from_bounds(bay_x0 + 6.0, -88.0, 137.0, bay_x1 + 1.0, 88.0, 208.0)
+    # Internal cable pass-through notch in the divider shelf so charger DC output rises cleanly into relay bay
+    rear_bay -= box_from_bounds(bay_x0 + 8.0, -24.0, 131.0, bay_x0 + 26.0, 24.0, 138.0)
+    # Dual-side cooling vent slots (left & right walls) aligned with charger brick ends + AC cord exit notches both sides
+    for sign in (1.0, -1.0):
+        ya, yb = min(sign * 74.0, sign * 101.0), max(sign * 74.0, sign * 101.0)
+        for vz in (48.0, 72.0, 96.0, 116.0):
+            rear_bay -= box_from_bounds(bay_x0 + 16.0, ya, vz - 6.0, bay_x1 - 14.0, yb, vz + 6.0)
+        # AC cord exit notch at bottom-rear corner on BOTH sides (no mirroring needed!)
+        rear_bay -= box_from_bounds(bay_x0 + 6.0, ya, 30.0, bay_x0 + 24.0, yb, 46.0)
+    # 4x M6 wall-mounting screw holes on back wall (accessible from open front before bolting housing on!)
+    for y, z in ((-60.0, 56.0), (60.0, 56.0), (-68.0, 186.0), (68.0, 186.0)):
+        rear_bay -= Pos(bay_x0 + 3.0, y, z) * Rot(0, 90, 0) * Cylinder(3.25, 14.0)
+    # 4x corner mounting bosses at front face (X = bay_x1-10..bay_x1) with M5 holes + trapped M5 nut pockets
+    for sy, sz in ((-82.0, 44.0), (82.0, 44.0), (-82.0, 196.0), (82.0, 196.0)):
+        by0, by1 = (-92.0, -72.0) if sy < 0 else (72.0, 92.0)
+        bz0, bz1 = (30.0, 58.0) if sz < 100 else (184.0, 208.0)
+        rear_bay += box_from_bounds(bay_x1 - 14.0, by0, bz0, bay_x1, by1, bz1)
+        rear_bay -= Pos(bay_x1 - 7.0, sy, sz) * Rot(0, 90, 0) * Cylinder(M5_CLR * 0.5, 18.0)
+        # M5 nut pocket (8.4 mm across flats) behind the 10 mm flange
+        rear_bay -= box_from_bounds(bay_x1 - 15.0, sy - 4.4, sz - 4.4, bay_x1 - 9.5, sy + 4.4, sz + 4.4)
+    rear_bay = tag(rear_bay, "PLA_Dock_RearBay", COL_PLA)
+    dock_parts.append(rear_bay)
+    printable["PLA_Dock_RearBay"] = rear_bay
+    # 145 x 96 x 70 mm charger brick centered horizontally in lower bay; 12V 30A relay in upper bay
+    hardware.append(tag(
+        box_from_bounds(bay_x0 + 8.0, -72.5, 30.5, bay_x0 + 78.0, 72.5, 126.5),
+        "Dock_LiFePO4_Charger_145x96x70", COL_AL_BLK,
+    ))
+    hardware.append(tag(
+        box_from_bounds(bay_x0 + 10.0, -25.0, 137.5, bay_x0 + 50.0, 25.0, 161.5),
+        "Dock_Relay_12V30A", COL_BLUE,
+    ))
 
     def _void_at(part, xyz, size=1.0):
         hit = part.intersect(Pos(*xyz) * Box(size, size, size))
@@ -584,12 +851,25 @@ def build_stage1():
         return sum(solid.volume for solid in hit)
 
     assert len(housing.solids()) == 1, "dock housing split into multiple solids"
+    assert len(aruco_tile.solids()) == 1, "aruco tile split into multiple solids"
     assert len(plunger_pos.solids()) == 1, "spring plunger split into multiple solids"
     assert len(funnel_l.solids()) == 1 and len(funnel_r.solids()) == 1, "v-funnel split into multiple solids"
+    assert len(rear_bay.solids()) == 1, "rear dock bay split into multiple solids"
+    tile_hit = housing.intersect(aruco_tile)
+    tile_overlap = 0.0 if tile_hit is None else (tile_hit.volume if hasattr(tile_hit, "volume") else sum(s.volume for s in tile_hit))
+    assert tile_overlap < 1e-3, f"aruco tile intersects dock housing ({tile_overlap:.2f} mm3)"
     assert plunger_pos.bounding_box().min.X < dock_x - 21.0 < plunger_pos.bounding_box().max.X
-    assert _void_at(plunger_pos, (dock_x - 21.0, 39.5, 121.0)) < 1e-3, "M6 nut pocket did not open"
+    assert _void_at(plunger_pos, (dock_x - 21.0, 39.5, 121.0)) < 1e-3, "M6 sliding bore did not open"
+    assert _void_at(cp_blk, (-232.0, 39.5, 121.0), 2.0) < 1e-3, "chargepad wire pocket did not open"
+    assert _void_at(cp_blk, (-226.5, 39.5, 121.0), 0.5) > 1e-3, "chargepad back insulating wall missing"
     assert _void_at(cp_blk, (-243.5, 0.0, 121.0), 0.8) < 1e-3, "magnet pocket did not open"
     assert _void_at(cp_blk, (-241.2, 0.0, 121.0), 0.3) > 1e-3, "magnet pocket broke through the fin"
+    assert _void_at(rear_bay, (bay_x0 + 40.0, 0.0, 80.0), 4.0) < 1e-3, "charger cavity did not open"
+    assert _void_at(rear_bay, (bay_x0 + 40.0, 0.0, 170.0), 4.0) < 1e-3, "relay cavity did not open"
+    for other in (housing, funnel_l, funnel_r):
+        hit = rear_bay.intersect(other)
+        overlap = 0.0 if hit is None else (hit.volume if hasattr(hit, "volume") else sum(s.volume for s in hit))
+        assert overlap < 1.0, f"rear dock bay intersects {other.label}"
 
     # Brass domes: +V tip at dock_x+16, GND tip at dock_x+22 (6 mm longer, same cartridge).
     hardware.append(tag(Pos(dock_x + 10.0, 39.5, 121.0) * Rot(0, 90, 0) * Cylinder(5.5, 12.0), "Dock_BrassDome_Pos", COL_COPPER))
@@ -597,7 +877,6 @@ def build_stage1():
     hardware.append(tag(box_from_bounds(dock_x - 15.0, -3.2, 114.0, dock_x - 5.0, 3.2, 124.0), "Dock_SS5GL_Body", COL_GREEN))
     hardware.append(tag(box_from_bounds(dock_x - 5.0, -1.0, 120.0, dock_x + 12.0, 1.0, 122.0), "Dock_SS5GL_Lever", COL_GREEN))
     hardware.append(tag(box_from_bounds(dock_x - 26.0, -14.0, 134.0, dock_x - 10.0, 14.0, 146.0), "Dock_MC38_Reed", COL_GREEN))
-    hardware.append(tag(box_from_bounds(dock_x, -50.0, 220.0, dock_x + 2.0, 50.0, 320.0), "ArUco_100mm_DockTarget", COL_WHITE))
 
     # Stage-1 Simplified Wire Harness (No Mast Drag Chain Yet!)
     wires.extend(wire_conduit_boxes([(-165.0, 0.0, 210.0), (-145.0, 148.0, 120.0), (112.0, 90.0, 120.0), (136.0, 66.0, 126.0)], 5.5, COL_RED, "Wire14AWG_MainBus"))
@@ -623,6 +902,105 @@ def build_stage1():
     for old_stl in STL_DIR.glob("*.stl"):
         if old_stl.name not in keep_stls:
             old_stl.unlink()
+    # Inside-corner braces. Fit pockets, bores, the wheel arch, and all 5 2020 extrusion seats
+    # are kept out so a brace never closes a hole, sliding fit, or 2020 bar mating corner.
+    bars_2020_keepouts = [
+        (RAIL_X_MIN, 80.0, RAIL_Z0, RAIL_X_MAX, 100.0, XBAR_Z0),
+        (RAIL_X_MIN, -100.0, RAIL_Z0, RAIL_X_MAX, -80.0, XBAR_Z0),
+        (XBAR_REAR_X - 10.0, -XBAR_HALF_Y, XBAR_Z0, XBAR_REAR_X + 10.0, XBAR_HALF_Y, DECK_TOP_Z),
+        (XBAR_MBACK_X - 10.0, -XBAR_HALF_Y, XBAR_Z0, XBAR_MBACK_X + 10.0, XBAR_HALF_Y, DECK_TOP_Z),
+        (XBAR_MFRONT_X - 10.0, -XBAR_HALF_Y, XBAR_Z0, XBAR_MFRONT_X + 10.0, XBAR_HALF_Y, DECK_TOP_Z),
+    ]
+    strength_keepouts = {
+        "PLA_Dock_Housing": [
+            (-386.0, -66.0, 20.0, -343.0, 66.0, 112.0),
+            (-363.0, -14.0, 108.0, -329.0, 14.0, 134.0),
+            (-375.0, -18.0, 128.0, -351.0, 18.0, 152.0),
+            (-386.0, -58.0, 110.0, -366.0, 58.0, 152.0),
+            (-350.0, -36.0, 150.0, -343.0, 36.0, 216.0),
+        ],
+        "PLA_Dock_ArUco_Tile": [
+            (-350.0, -36.0, 150.0, -343.0, 36.0, 216.0),
+        ],
+        "PLA_Dock_RearBay": [
+            (-466.0, -96.0, 28.0, -384.0, 96.0, 210.0),
+        ],
+        "PETG_Mast_BaseSaddle": [(44.0, -22.0, 88.0, 86.0, 22.0, 172.0)] + bars_2020_keepouts,
+        "PETG_Stage1_Camera_Post": [(44.0, -22.0, 139.0, 86.0, 22.0, 176.0)],
+        "PETG_RearCorner_EStop_L": bars_2020_keepouts,
+        "PETG_RearCorner_Buck_R": bars_2020_keepouts,
+        "PETG_MotorPod_M1_FrontLeft": bars_2020_keepouts,
+        "PETG_MotorPod_M2_FrontRight": bars_2020_keepouts,
+        "PETG_MotorPod_M3_Rear": bars_2020_keepouts,
+        "PLA_Front_Electronics_Deck": [
+            (168.0, -32.0, 115.5, 205.0, 32.0, 126.0),
+            (166.0, 38.0, 115.0, 192.0, 58.0, 122.0),
+        ],
+        "PLA_Front_Sensor_Bay": [
+            (212.0, -28.0, 86.0, 240.0, 28.0, 116.0),
+            (210.0, -66.0, 90.0, 228.0, -46.0, 110.0),
+            (210.0, 46.0, 90.0, 228.0, 66.0, 110.0),
+        ] + bars_2020_keepouts,
+        "PLA_Front_Bumper_Bar": [
+            (247.5, -101.0, 89.0, 257.5, -79.0, 98.0),
+            (247.5, -11.0, 76.0, 257.5, 11.0, 85.0),
+            (247.5, 79.0, 89.0, 257.5, 101.0, 98.0),
+        ],
+        "PLA_Phone_Clamp_Base": [
+            (118.0, 42.0, 330.0, 142.0, 45.5, 422.0),
+            (119.0, -46.0, 334.0, 142.0, -28.0, 422.0),
+        ],
+        "PLA_Phone_Clamp_Jaw": [(119.0, -32.2, 338.0, 140.0, -29.8, 420.0)],
+        "PLA_Side_ToF_Pod_L": [(-48.0, 99.0, 89.0, -22.0, 115.0, 108.0)],
+        "PLA_Side_ToF_Pod_R": [(-48.0, -115.0, 89.0, -22.0, -99.0, 108.0)],
+        "PETG_Robot_ChargePad_Block": [
+            (-247.0, -6.0, 115.0, -240.5, 6.0, 128.0),
+            (-237.0, 22.0, 114.0, -227.0, 57.0, 134.0),
+            (-237.0, -57.0, 114.0, -227.0, -22.0, 134.0),
+        ],
+        "PETG_Battery_Ballast_Tray": [(-178.0, -85.0, 122.0, -150.0, 85.0, 138.0)],
+        "PLA_Dock_VFunnel_L": [(-343.0, 80.0, 96.0, -270.0, 152.0, 154.0)],
+        "PLA_Dock_VFunnel_R": [(-343.0, -152.0, 96.0, -270.0, -80.0, 154.0)],
+    }
+    brace_labels = set(printable) | {
+        "PETG_MotorPod_M2_FrontRight",
+        "PLA_Side_ToF_Pod_R",
+        "PETG_Dock_SpringPlunger_GND",
+    }
+    print("=== STAGE-1 INSIDE-CORNER BRACES ===")
+    braced = {}
+    for seq in (structural, dock_parts):
+        for index, part in enumerate(seq):
+            label = part.label or ""
+            if label not in brace_labels:
+                continue
+            if label in braced:
+                seq[index] = braced[label]
+                continue
+            before_bb = part.bounding_box()
+            updated, _count = strength_chamfer(part, label, strength_keepouts)
+            updated = tag(updated, label, part.color)
+            after_bb = updated.bounding_box()
+            grew = max(
+                abs(after_bb.min.X - before_bb.min.X), abs(after_bb.max.X - before_bb.max.X),
+                abs(after_bb.min.Y - before_bb.min.Y), abs(after_bb.max.Y - before_bb.max.Y),
+                abs(after_bb.min.Z - before_bb.min.Z), abs(after_bb.max.Z - before_bb.max.Z),
+            )
+            assert grew < 0.4, f"{label} brace grew the outside by {grew:.2f} mm"
+            assert len(updated.solids()) == 1, f"{label} split while bracing"
+            braced[label] = updated
+            seq[index] = updated
+            if label in printable and printable[label] is part:
+                printable[label] = updated
+    assert _void_at(printable["PLA_Dock_Housing"], (dock_x - 10.0, 0.0, 60.0), 4.0) < 1e-3, "wheel arch closed"
+    assert _void_at(printable["PLA_Dock_Housing"], (dock_x - 10.0, 0.0, 120.0), 1.5) < 1e-3, "switch pocket closed"
+    assert _void_at(printable["PLA_Dock_RearBay"], (dock_x - 80.0, 0.0, 80.0), 4.0) < 1e-3, "charger bay closed"
+    assert _void_at(printable["PLA_Dock_RearBay"], (dock_x - 80.0, 0.0, 170.0), 4.0) < 1e-3, "relay bay closed"
+    assert _void_at(printable["PETG_Robot_ChargePad_Block"], (-243.5, 0.0, 121.0), 0.8) < 1e-3
+    assert _void_at(printable["PETG_Dock_SpringPlunger"], (dock_x - 21.0, 39.5, 121.0)) < 1e-3
+    assert _void_at(printable["PLA_Front_Electronics_Deck"], (186.0, 0.0, 120.0), 4.0) < 1e-3, "ESP cradle closed"
+    assert _void_at(printable["PLA_Front_Bumper_Bar"], (252.0, -90.0, 93.0), 1.5) < 1e-3, "bumper switch pocket closed"
+
     print(f"=== STAGE-1 PRINT-READY STLs ({len(printable)} Unique Parts <= 220x220 mm) ===")
     for nm, part in sorted(printable.items()):
         bb = part.bounding_box()
