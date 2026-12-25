@@ -14,6 +14,7 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <VL53L0X.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <WebServer.h>
@@ -32,9 +33,9 @@ static const int ENC_B[3]   = {2, 9, 11};
 
 static const int PIN_SDA    = 40;
 static const int PIN_SCL    = 41;
-static const int PIN_TRIG   = 18;
-static const int PIN_ECHO   = 21;
-static const int PIN_BUMPER = 42;
+static const int PIN_TRIG   = 47;           // HC-SR04 TRIG (next to IO21; avoids USB IO19/20!)
+static const int PIN_ECHO   = 21;           // HC-SR04 ECHO via TXS0108E B7->A7 (3.3V safe!)
+static const int PIN_BUMPER = 42;           // 3x OMRON SS-5GL NC series chain (LOW=OK, HIGH=HIT)
 
 static const uint8_t TCA_ADDR = 0x70;
 static const uint8_t MPU_ADDR = 0x68;
@@ -82,9 +83,17 @@ float imuGzRadS = 0.0f;
 float holdYawRad = 0.0f;
 bool yawHoldActive = false;
 
-bool bumperGuardEnabled = false;  // Enable once 3x SS-5GL NC bumper is wired!
+bool bumperGuardEnabled = false;  // Toggle via Web UI once all 8 sensors are verified!
 bool bumperTripped = false;
 float ultraCm = -1.0f;
+
+// 6x VL53L0X on TCA9548A Channels 1..6: [0]=FL(Ch1), [1]=FR(Ch2), [2]=SL(Ch3), [3]=SR(Ch4), [4]=CL(Ch5), [5]=CR(Ch6)
+VL53L0X tof[6];
+bool tofOk[6] = {false, false, false, false, false, false};
+int  tofMm[6] = {-1, -1, -1, -1, -1, -1};
+uint8_t tofNextIdx = 0;
+uint32_t lastTofMs = 0;
+uint32_t lastUltraMs = 0;
 
 bool motorsActive = false;
 uint32_t cmdDeadlineMs = 0;
@@ -94,7 +103,7 @@ String statusText = "IDLE";
 
 WiFiUDP udpCmd;
 WiFiUDP udpTelem;
-IPAddress lastRosIp(255, 255, 255, 255);
+IPAddress lastRosIp(192, 168, 1, 21);  // Ubuntu ROS 2 server (unicast = zero Wi-Fi broadcast lag!)
 WebServer server(80);
 
 // ---------------- Encoder ISRs ----------------
@@ -153,9 +162,29 @@ static void stopAll(const char* reason) {
   statusText = reason;
 }
 
+// Helper: last-millisecond hardware airbag when Guard is ON (Ubuntu DWB planner steers around obstacles at 45 cm!)
+static const char* checkSafetyReflex(float vx, float vy) {
+  if (!bumperGuardEnabled) return nullptr;
+  if (vx > 0.0f) {
+    if (bumperTripped) return "BUMPER-STOP";
+    if ((tofOk[0] && tofMm[0] > 15 && tofMm[0] < 120) ||
+        (tofOk[1] && tofMm[1] > 15 && tofMm[1] < 120) ||
+        (ultraCm > 2.0f && ultraCm < 12.0f)) {
+      return "FRONT-OBST";
+    }
+    if ((tofOk[4] && tofMm[4] > 180) || (tofOk[5] && tofMm[5] > 180)) {
+      return "CLIFF-STOP";
+    }
+  }
+  if (vy > 0.0f && tofOk[2] && tofMm[2] > 15 && tofMm[2] < 110) return "SIDE-L-OBST";
+  if (vy < 0.0f && tofOk[3] && tofMm[3] > 15 && tofMm[3] < 110) return "SIDE-R-OBST";
+  return nullptr;
+}
+
 static void setVelocityTarget(float vx, float vy, float wz, uint32_t durationMs, const char* label) {
-  if (bumperGuardEnabled && bumperTripped && vx > 0.0f) {
-    stopAll("BUMPER-STOP");
+  const char* trip = checkSafetyReflex(vx, vy);
+  if (trip != nullptr) {
+    stopAll(trip);
     return;
   }
   targetVx = constrain(vx, -0.55f, 0.55f);
@@ -237,6 +266,60 @@ static void updateImu(float dt) {
   }
 }
 
+// ---------------- 6x VL53L0X (TCA9548A Ch 1..6) + HC-SR04 ----------------
+static void initTofSensors() {
+  for (int i = 0; i < 6; i++) {
+    uint8_t ch = i + 1;
+    if (!tcaSelect(ch)) continue;
+    Wire.beginTransmission(0x29);
+    if (Wire.endTransmission() != 0) {
+      tofOk[i] = false;
+      tofMm[i] = -1;
+      continue;
+    }
+    tof[i].setTimeout(40);
+    if (tof[i].init()) {
+      tof[i].setMeasurementTimingBudget(33000);
+      tof[i].startContinuous(50);
+      tofOk[i] = true;
+      tofMm[i] = 0;
+    } else {
+      tofOk[i] = false;
+      tofMm[i] = -1;
+    }
+  }
+  tcaSelect(0);
+}
+
+static void pollOneTof() {
+  int i = tofNextIdx;
+  tofNextIdx = (tofNextIdx + 1) % 6;
+  if (!tofOk[i]) return;
+  if (!tcaSelect(i + 1)) return;
+  // Non-blocking check: only read if new sample is ready (< 0.6 ms!)
+  if ((tof[i].readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07) != 0) {
+    uint16_t mm = tof[i].readRangeContinuousMillimeters();
+    if (!tof[i].timeoutOccurred()) {
+      tofMm[i] = (mm > 2000) ? 2000 : (int)mm;
+    }
+  }
+  tcaSelect(0);
+}
+
+static void pollUltrasonic() {
+  digitalWrite(PIN_TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
+  unsigned long us = pulseIn(PIN_ECHO, HIGH, 12000);  // max ~200 cm, <= 12 ms
+  if (us > 0) {
+    ultraCm = (us * 0.0343f) * 0.5f;
+  } else {
+    ultraCm = -1.0f;
+  }
+}
+
 // ---------------- 50 Hz Control & Odometry Loop ----------------
 static void controlStep(float dt) {
   // Read & diff encoders atomically
@@ -268,11 +351,14 @@ static void controlStep(float dt) {
 
   updateImu(dt);
 
-  // Bumper reflex check
+  // Bumper + Obstacle + Cliff onboard safety reflex check (50 Hz!)
   bumperTripped = (digitalRead(PIN_BUMPER) == HIGH);
-  if (bumperGuardEnabled && bumperTripped && targetVx > 0.0f) {
-    stopAll("BUMPER-STOP");
-    return;
+  if (motorsActive) {
+    const char* trip = checkSafetyReflex(targetVx, targetVy);
+    if (trip != nullptr) {
+      stopAll(trip);
+      return;
+    }
   }
 
   // Watchdog timeout
@@ -318,12 +404,21 @@ static void pollUdpCmd() {
   lastRosIp = udpCmd.remoteIP();
 
   float vx = 0, vy = 0, wz = 0;
+  int gval = 0;
   if (sscanf(buf, "V %f %f %f", &vx, &vy, &wz) == 3) {
     if (fabsf(vx) < 0.01f && fabsf(vy) < 0.01f && fabsf(wz) < 0.01f) {
       stopAll("ROS-STOP");
     } else {
       setVelocityTarget(vx, vy, wz, UDP_WATCHDOG_MS, "ROS-CMD");
     }
+  } else if (sscanf(buf, "W %f %f %f", &vx, &vy, &wz) == 3) {
+    if (fabsf(vx) < 0.01f && fabsf(vy) < 0.01f && fabsf(wz) < 0.01f) {
+      stopAll("WEB-STOP");
+    } else {
+      setVelocityTarget(vx, vy, wz, WEB_TIMEOUT_MS, "WEB-PID");
+    }
+  } else if (sscanf(buf, "G %d", &gval) == 1) {
+    bumperGuardEnabled = (gval != 0);
   } else if (buf[0] == 'S') {
     stopAll("ROS-ESTOP");
   } else if (buf[0] == 'Z') {
@@ -336,76 +431,25 @@ static void pollUdpCmd() {
 }
 
 static void sendTelemetry() {
-  char msg[240];
+  char msg[360];
   snprintf(msg, sizeof(msg),
-    "{\"t\":%lu,\"x\":%.4f,\"y\":%.4f,\"th\":%.4f,\"vx\":%.3f,\"vy\":%.3f,\"wz\":%.3f,"
-    "\"gz\":%.4f,\"imu\":%d,\"bmp\":%d,\"e\":[%ld,%ld,%ld]}",
-    (unsigned long)millis(), odomX, odomY, odomTh, measVx, measVy, measWz,
-    imuGzRadS, imuOk ? 1 : 0, bumperTripped ? 1 : 0,
+    "{\"t\":%lu,\"st\":\"%s\",\"x\":%.4f,\"y\":%.4f,\"th\":%.4f,\"vx\":%.3f,\"vy\":%.3f,\"wz\":%.3f,"
+    "\"gz\":%.4f,\"imu\":%d,\"bmp\":%d,\"guard\":%d,\"us\":%.1f,"
+    "\"tof\":[%d,%d,%d,%d,%d,%d],\"e\":[%ld,%ld,%ld]}",
+    (unsigned long)millis(), statusText.c_str(), odomX, odomY, odomTh, measVx, measVy, measWz,
+    imuGzRadS, imuOk ? 1 : 0, bumperTripped ? 1 : 0, bumperGuardEnabled ? 1 : 0, ultraCm,
+    tofMm[0], tofMm[1], tofMm[2], tofMm[3], tofMm[4], tofMm[5],
     (long)encTicks[0], (long)encTicks[1], (long)encTicks[2]);
   udpTelem.beginPacket(lastRosIp, UDP_TELEM_PORT);
   udpTelem.print(msg);
   udpTelem.endPacket();
 }
 
-// ---------------- Web UI ----------------
-static const char INDEX_HTML[] PROGMEM = R"rawliteral(
-<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ramu Stage-1 Nav &amp; Telemetry</title>
-<style>
-body{font-family:system-ui,sans-serif;background:#0f172a;color:#f1f5f9;margin:0;padding:14px;text-align:center}
-h2{margin:0 0 6px} .sub{color:#94a3b8;font-size:13px;margin-bottom:12px}
-.card{background:#1e293b;border-radius:10px;padding:10px 12px;max-width:440px;margin:10px auto;font-family:monospace;font-size:14px;text-align:left}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;max-width:440px;margin:10px auto}
-button{padding:14px 8px;border:none;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;color:#fff;background:#059669}
-button:active{transform:scale(0.97)}
-.stop{background:#dc2626;width:100%;max-width:440px;padding:16px;font-size:18px;margin:8px auto;display:block}
-.util{background:#475569;padding:8px 12px;font-size:13px}
-</style></head><body>
-<h2>🤖 Ramu Stage-1 PID + Odometry</h2>
-<div class="sub">Closed-loop 50 Hz PID · ROS 2 UDP (:3334/:3335) · OTA ready</div>
-<button class="stop" onclick="go(0,0,0)">🛑 EMERGENCY STOP</button>
-<div class="card">
-  <div>Status: <b id="st">IDLE</b> &nbsp;|&nbsp; IMU: <b id="im">-</b></div>
-  <div>Odom: x=<b id="ox">0.00</b>m &nbsp; y=<b id="oy">0.00</b>m &nbsp; yaw=<b id="oth">0.0</b>°</div>
-  <div>Vel:  vx=<b id="vx">0.00</b> &nbsp; vy=<b id="vy">0.00</b> &nbsp; wz=<b id="wz">0.00</b></div>
-  <div>Enc:  M1=<b id="e1">0</b> &nbsp; M2=<b id="e2">0</b> &nbsp; M3=<b id="e3">0</b></div>
-  <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
-    Speed: <input id="spd" type="range" min="10" max="40" value="22" oninput="document.getElementById('sv').textContent=(this.value/100).toFixed(2)">
-    <b id="sv">0.22</b> m/s
-    <button class="util" onclick="fetch('/zero')">Zero Odom</button>
-  </div>
-</div>
-<div class="grid">
-  <button onclick="go(0,0,0.8)">↺ CCW</button>
-  <button onclick="go(s(),0,0)">⬆ FWD</button>
-  <button onclick="go(0,0,-0.8)">↻ CW</button>
-  <button onclick="go(0,s(),0)">⬅ LEFT</button>
-  <button onclick="go(-s(),0,0)">⬇ BACK</button>
-  <button onclick="go(0,-s(),0)">➡ RIGHT</button>
-</div>
-<script>
-function s(){ return document.getElementById('spd').value / 100.0; }
-async function go(vx,vy,wz){ await fetch(`/vel?vx=${vx}&vy=${vy}&wz=${wz}`); poll(); }
-async function poll(){
-  try{
-    const j = await (await fetch('/status')).json();
-    document.getElementById('st').textContent = j.status;
-    document.getElementById('im').textContent = j.imu ? 'OK ('+j.yaw.toFixed(1)+'°)' : 'OFF';
-    document.getElementById('ox').textContent = j.x.toFixed(2);
-    document.getElementById('oy').textContent = j.y.toFixed(2);
-    document.getElementById('oth').textContent = (j.th*57.2958).toFixed(1);
-    document.getElementById('vx').textContent = j.vx.toFixed(2);
-    document.getElementById('vy').textContent = j.vy.toFixed(2);
-    document.getElementById('wz').textContent = j.wz.toFixed(2);
-    document.getElementById('e1').textContent = j.m1;
-    document.getElementById('e2').textContent = j.m2;
-    document.getElementById('e3').textContent = j.m3;
-  }catch(e){}
-}
-setInterval(poll, 250); poll();
-</script></body></html>
-)rawliteral";
+// ---------------- Lightweight Redirect (Full UI Hosted on Ubuntu 192.168.1.21:8080/control) ----------------
+static const char REDIRECT_HTML[] PROGMEM =
+  "<!DOCTYPE html><html><head><meta http-equiv='refresh' content='0;url=http://192.168.1.21:8080/control'></head>"
+  "<body style='background:#0f172a;color:#e2e8f0;font-family:sans-serif;padding:24px'>"
+  "Redirecting to <a style='color:#38bdf8' href='http://192.168.1.21:8080/control'>Ramu Ubuntu Command Center</a>...</body></html>";
 
 void setup() {
   Serial.begin(115200);
@@ -428,8 +472,9 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(ENC_A[2]), isrM2, CHANGE);
 
   Wire.begin(PIN_SDA, PIN_SCL);
-  Wire.setClock(400000);
+  Wire.setClock(100000);  // 100 kHz rock-solid across TCA9548A + 6x VL53L0X long jumper cables!
   initImu();
+  initTofSensors();
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
@@ -446,7 +491,7 @@ void setup() {
     udpTelem.begin(UDP_TELEM_PORT);
   }
 
-  server.on("/", []() { server.send_P(200, "text/html", INDEX_HTML); });
+  server.on("/", []() { server.send_P(200, "text/html", REDIRECT_HTML); });
   server.on("/vel", []() {
     float vx = server.hasArg("vx") ? server.arg("vx").toFloat() : 0.0f;
     float vy = server.hasArg("vy") ? server.arg("vy").toFloat() : 0.0f;
@@ -463,14 +508,21 @@ void setup() {
     interrupts();
     server.send(200, "text/plain", "ZEROED");
   });
+  server.on("/guard", []() {
+    bumperGuardEnabled = (server.hasArg("en") && server.arg("en").toInt() != 0);
+    server.send(200, "text/plain", bumperGuardEnabled ? "ON" : "OFF");
+  });
   server.on("/status", []() {
-    char buf[260];
+    char buf[384];
     snprintf(buf, sizeof(buf),
       "{\"status\":\"%s\",\"imu\":%d,\"yaw\":%.2f,\"x\":%.3f,\"y\":%.3f,\"th\":%.4f,"
-      "\"vx\":%.3f,\"vy\":%.3f,\"wz\":%.3f,\"m1\":%ld,\"m2\":%ld,\"m3\":%ld}",
+      "\"vx\":%.3f,\"vy\":%.3f,\"wz\":%.3f,\"m1\":%ld,\"m2\":%ld,\"m3\":%ld,"
+      "\"tof\":[%d,%d,%d,%d,%d,%d],\"us\":%.1f,\"bmp\":%d,\"guard\":%d}",
       statusText.c_str(), imuOk ? 1 : 0, imuYawRad * 57.2958f,
       odomX, odomY, odomTh, measVx, measVy, measWz,
-      (long)encTicks[0], (long)encTicks[1], (long)encTicks[2]);
+      (long)encTicks[0], (long)encTicks[1], (long)encTicks[2],
+      tofMm[0], tofMm[1], tofMm[2], tofMm[3], tofMm[4], tofMm[5],
+      ultraCm, bumperTripped ? 1 : 0, bumperGuardEnabled ? 1 : 0);
     server.send(200, "application/json", buf);
   });
   server.begin();
@@ -478,6 +530,8 @@ void setup() {
   stopAll("READY");
   lastControlMs = millis();
   lastTelemMs = millis();
+  lastTofMs = millis();
+  lastUltraMs = millis();
 }
 
 void loop() {
@@ -490,6 +544,14 @@ void loop() {
     float dt = (now - lastControlMs) * 0.001f;
     lastControlMs = now;
     controlStep(dt);
+  }
+  if (now - lastTofMs >= 25) {      // Non-blocking round-robin 6x VL53L0X
+    lastTofMs = now;
+    pollOneTof();
+  }
+  if (now - lastUltraMs >= 160) {   // ~6 Hz HC-SR04 front ultrasonic
+    lastUltraMs = now;
+    pollUltrasonic();
   }
   if (now - lastTelemMs >= 50) {    // 20 Hz UDP telemetry to Ubuntu ROS 2
     lastTelemMs = now;

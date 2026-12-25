@@ -184,3 +184,41 @@ All 21 STLs live in `cad/stl_stage1/` (verified `0` structural collisions, `>= 4
    - Next firmware, after the full sensor scan: 3-wheel omni inverse kinematics + PID (`RMCS-3071` `4,680 CPR` via `PCNT`/interrupts), `TCA9548A` 8-channel I2C loop (`MPU-6050` + `6× VL53L0X` + `INA219` coulomb counter), `ACEBOTT HC-SR04`, `GPIO 42` NC bumper, **300 ms Wi-Fi watchdog**, and UDP/micro-ROS bridge to `<user>@<server-ip>`. Restore the heartbeat or the full firmware after the scan work.
 2. **Real Hardware Integration on `<user>@<server-ip>`:**
    - Add OnePlus Nord Wi-Fi MJPEG/RTSP camera bridge + OpenCV ArUco detector node feeding `ramu_auto_dock` and `robot_localization` EKF (`odom` + `imu/data`).
+
+---
+
+## 6. Build Log — 2026-12-25 / 2026-12-26 (Full 9-Sensor Ring, Canopy, AI Vision & ROS 2 Nav2 MPPI)
+
+### Completed Milestones
+1. **Printed & Mounted Upgraded Stage-1 Hardware:**
+   - **`PLA_Front_Sensor_Bay_v3`** (`cad/print/Plate_PLA_Front_Sensor_Bay_v3_P1S.3mf`, Pitch Black PETG): Open-frame `4.0 mm` shell with exact caliper dimensions (`VL53L0X` `10.6 × 10.8 mm`, `5.50 mm` hole-to-lens pitch; `OMRON SS-5GL` `19.8 × 10.2 × 6.43 mm` open-air horizontal tabs; `ACEBOTT HC-SR04` open-back wall).
+   - **`2× PLA_Side_ToF_Pod_v2`** (`cad/print/Plate_PLA_Side_ToF_Pods_v2_P1S.3mf`): Deep `26.0 mm` open-frame U-bridge pods (`Ø5.0 mm` bore flared to `Ø7.6 mm`, symmetric `±5.50 mm` M3 holes, full Dupont jumper clearance) mounted on the outer ends of the `320 mm` front 2020 crossbar (`0.19 m` from robot center).
+   - **`PLA_Front_Canopy_v1`** (`cad/print/Plate_PLA_Front_Canopy_v1_P1S.3mf`, Matte Black): `2.0 mm` thin-wall zero-support stealth-faceted front electronics hood with angled chevron cooling vents over the `3× BTS7960` heatsinks, Left `GY-521` IMU clearance arch, and twin-bolt rear 2020-rail skirts (`0.000 mm³` verified B-Rep collisions).
+2. **All 9 Hardware Sensors Wired & Verified Live on ESP32-S3 (`firmware/ramu_stage1_nav/ramu_stage1_nav.ino`):**
+   - `TCA9548A` (`IO40/41`, `100 kHz`): `Ch 0` = `MPU-6050` (`0.00°` drift), `Ch 1` = Front-Left `VL53L0X`, `Ch 2` = Front-Right `VL53L0X`, `Ch 3` = Side-Left `VL53L0X`, `Ch 4` = Side-Right `VL53L0X`, `Ch 5` = Cliff-Left `VL53L0X` (`~101 mm`), `Ch 6` = Cliff-Right `VL53L0X` (`~109 mm`).
+   - `ACEBOTT HC-SR04`: `VCC → 5V`, `TRIG → IO47` *(moved from `IO18` to sit beside `IO21`, avoiding USB `IO19/20`)*, `ECHO → TXS0108E B7 → A7 → IO21` (`3.3V` safe).
+   - `3× OMRON SS-5GL` Bumpers: Fail-safe series `NC` chain (`GND → Left C/NC → Center C/NC → Right C/NC → IO42`).
+   - **UDP-First Architecture:** Freed ESP32-S3 from heavy browser HTTP polling — ESP32 broadcasts all 9 sensors + odometry + IMU at `20 Hz` over UDP `:3334` to Ubuntu, receives velocity/guard commands on UDP `:3335`, and enforces a `12 cm` onboard hardware airbag (`FRONT-OBST`, `SIDE-L/R-OBST`, `CLIFF-STOP`, `BUMPER-STOP`) when `Guard: ON`.
+3. **Ad-Free OnePlus Nord Vision Streamer & Ubuntu ROS 2 Command Center (`ros2_ws/src/ramu_sim/scripts/ramu_phone_camera_node.py`):**
+   - Self-hosted HTTPS phone camera app on `:8443` (`30 FPS` pipelined JPEG, OLED Black battery-saver mode, Wake Lock, zero Play Store apps/ads) + OpenCV ArUco `DICT_4X4_50` ID `0` (`45 mm`) pose publisher (`/dock/aruco_pose`) + `/camera/image_raw`.
+   - Unified **Ubuntu Command Center** on `:8080/control`: Live FPV with YOLO bounding boxes, real-time **9-Sensor Radar Ring**, `W/A/S/D/Q/E/Space` driving, `Guard: ON/OFF`, live `8m × 8m` **2D Semantic Map** (click-to-navigate), **`🧭 Auto-Explore`**, `💾 Save Map`, and `🧹 Clear Map`.
+4. **Local AI Vision Fusion (`ros2_ws/src/ramu_sim/scripts/ramu_ai_vision_node.py`):**
+   - Runs **`MiDaS v2.1 Small` (`256×256` ONNX)** + **`YOLOv8n` (`640×640` letterboxed ONNX)** locally on Ubuntu i5-8300H CPU via `onnxruntime` (`2` threads, `numpy<2` for OpenCV 4.5.4 ABI compatibility).
+   - Auto-scales MiDaS inverse depth into exact meters using physical `HC-SR04`, samples the `28%–56%` horizon/obstacle band (avoiding open-floor false hits), stamps full detected `chair`/`table`/`couch`/`person` widths into `/camera/scan` (`25` rays), and projects self-updating semantic tags (`CHAIR`, `PERSON`, `REFRIGERATOR`, `DOCK`, etc.) onto the 2D map.
+5. **Official Industry-Standard ROS 2 Humble `Nav2` + Holonomic `MPPI` Controller + Frontier Auto-Explore:**
+   - Deployed `ros2_ws/src/ramu_sim/config/ramu_nav2_mppi_params.yaml` (`MPPIController` with `motion_model: "Omni"`, `10 Hz`, `400` rollouts, `24` steps; multi-sensor `Costmap2D` fusing `/sensors/scan` + `/camera/scan`; `NavfnPlanner` A\*; `SimpleSmoother`; `VelocitySmoother`; `BehaviorServer` `spin`/`backup`/`wait`).
+   - Wired Command Center clicks + **`🧭 Auto-Explore`** (Frontier Exploration) directly to official Nav2 `/navigate_to_pose` in `ramu_mapper_nav_node.py`.
+   - **Verified Live:** Ramu autonomously mapped `~7 m × 6 m` across living room & kitchen (hitting 6 consecutive `Goal succeeded` Nav2 MPPI goals in 30 s, CPU load steady at `~3.3` with zero missed control-loop warnings).
+
+### Known Challenges Identified Tonight (Priority Fixes for Next Session)
+1. **Wheel-Slip Odometry Drift & Room Duplication:** When a wheel snagged briefly against a box/leg in the kitchen, wheel encoders kept spinning while stationary, shifting pure wheel odometry by `~1.5 m` and making the kitchen appear as a second room.
+   - **Fix:** Install & integrate **`ros-humble-rtabmap-ros`** (Roomba-style Visual Odometry + Visual Loop Closure) on `/camera/image_raw` + `/odom` + `/sensors/scan` so the camera locks true position and eliminates drift/room duplication without needing LiDAR.
+2. **Wheel-Stall / Blind-Push Protection:** When pushing into a box outside the 3 narrow `SS-5GL` bumper levers, ESP32 kept applying motor torque while wheels stalled.
+   - **Fix:** Add an onboard **ESP32 Motor-Stall / Slip Detector** (`high PWM + low encoder delta` or `gyro vs encoder yaw mismatch` → instant `STALL-STOP`) + print a lightweight wrap-around front bumper bar bridging all 3 `SS-5GL` levers.
+3. **Permanent Bolted Low-Profile Phone Mount:** Double-sided tape let the OnePlus Nord tip off during a box bump/E-Stop.
+   - **Fix:** Print a bolted low-profile phone clamp directly onto the `320 mm` 2020 crossbar at the verified `~23 cm` lens height with M5 T-nuts + top retention lip.
+4. **Auto-Explore Polish & Hardware Check:**
+   - Upgrade `find_next_frontier()` to **cluster-scored frontiers (`>= 8` connected cells)** + expand live map render to full `12m × 12m` (`-6..+6 m`).
+   - Re-seat **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper wire (started reading `0` after the wheel snag).
+   - Add `ramu-camera.service`, `ramu-ai-vision.service`, `ramu-mapper.service`, and `ramu-nav2.service` to `systemd` once tuning is locked.
+   - Assemble Wall Dock once `M6` threaded rods & hex nuts arrive (`2026-12-26`).
