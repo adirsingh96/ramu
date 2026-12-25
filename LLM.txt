@@ -215,10 +215,22 @@ All 21 STLs live in `cad/stl_stage1/` (verified `0` structural collisions, `>= 4
    - **Fix:** Install & integrate **`ros-humble-rtabmap-ros`** (Roomba-style Visual Odometry + Visual Loop Closure) on `/camera/image_raw` + `/odom` + `/sensors/scan` so the camera locks true position and eliminates drift/room duplication without needing LiDAR.
 2. **Wheel-Stall / Blind-Push Protection:** When pushing into a box outside the 3 narrow `SS-5GL` bumper levers, ESP32 kept applying motor torque while wheels stalled.
    - **Fix:** Add an onboard **ESP32 Motor-Stall / Slip Detector** (`high PWM + low encoder delta` or `gyro vs encoder yaw mismatch` → instant `STALL-STOP`) + print a lightweight wrap-around front bumper bar bridging all 3 `SS-5GL` levers.
-3. **Permanent Bolted Low-Profile Phone Mount:** Double-sided tape let the OnePlus Nord tip off during a box bump/E-Stop.
-   - **Fix:** Print a bolted low-profile phone clamp directly onto the `320 mm` 2020 crossbar at the verified `~23 cm` lens height with M5 T-nuts + top retention lip.
-4. **Auto-Explore Polish & Hardware Check:**
-   - Upgrade `find_next_frontier()` to **cluster-scored frontiers (`>= 8` connected cells)** + expand live map render to full `12m × 12m` (`-6..+6 m`).
-   - Re-seat **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper wire (started reading `0` after the wheel snag).
-   - Add `ramu-camera.service`, `ramu-ai-vision.service`, `ramu-mapper.service`, and `ramu-nav2.service` to `systemd` once tuning is locked.
+3. **Permanent Bolted Low-Profile Landscape Phone Mount (in `PETG_Mast_BaseSaddle` Cavity — No Tall Pillar):**
+   - **Current physical setup:** `PETG_Stage1_Camera_Post` pillar is **NOT** used; the phone holder is currently stuck with double-sided tape directly into the `40×40 mm` `PETG_Mast_BaseSaddle` cavity (keeping the lens at the ideal `~23 cm` height), which let the OnePlus Nord tip off during a box bump/E-Stop.
+   - **Fix:** Print a short `40×40 mm` stub adapter plug that drops straight into the `PETG_Mast_BaseSaddle` cavity, locks rock-solid with the existing `M6×50` saddle cross-bolt (`R265605`), and mounts the OnePlus Nord **horizontally (Landscape)** at the same `~23 cm` height — zero wobble + widens HFOV from `56°` (portrait) to `~76°` (`1×`) or `~105–115°` (`0.6×` ultra-wide).
+4. **₹0-BOM "Virtual-LiDAR" Architectural Mapping Blueprint (LiDAR-Like Straight Walls Without Buying LiDAR):**
+   - **Check Ubuntu GPU first:** `LLM.txt` notes ASUS TUF `GTX 1050 Ti` and `/usr/bin/nvidia-smi` exists, while `lspci` only showed Intel UHD 630 — run a 10-second check (`prime-select` / BIOS / PCIe power) to see if a dormant 4 GB GTX 1050 Ti can be woken for 10× CUDA speed.
+   - **Phase A — Crisp Straight Walls (Ubuntu OpenVINO + `slam_toolbox`):**
+     1. Replace 2020 `MiDaS v2.1 Small` (affine relative depth $a/Z+b$ that bows flat walls) with **`Depth-Anything-V2-Metric-Indoor-Small`** (`ViT-S`, Hypersim direct meters) or **`Depth Anything 3 (DA3-Small)`** running via **Intel OpenVINO** (`INT8`/`iGPU`, ~6–12 Hz), anchored online to `HC-SR04` + `FL/FR VL53L0X` (`±3–5 cm` metric lock). *(Optionally benchmark `MoGe-2` for surface-normal vertical-wall extraction on stop-and-scan keyframes.)*
+     2. Replace fixed `28%–56%` pixel-row slicing with **true 3D tilt-compensated unprojection** into **two height bands**:
+        - **Wall-Map Band (`Z = 0.25–1.35 m` → `/virtual_lidar/wall_scan`, `180` rays, `0.3–5.0 m`):** Flying-pixel gradient rejection (`|ΔZ/Z| > 0.06`) + vertical pixel support gate (`≥ 8` px) for unbroken, crisp walls.
+        - **Low Obstacle Band (`Z = 0.05–0.45 m` + YOLO solid widths + `6× VL53L0X` + `HC-SR04`):** Feeds Nav2 Local Costmap only so low clutter never muddies the architectural wall map.
+     3. Replace hardcoded `map → odom = identity` with **official ROS 2 Humble `slam_toolbox`** (`online_async_slam_toolbox_node`, Ceres correlative scan matching + pose-graph loop closure) + lightweight display-layer wall polish.
+     4. Upgrade Auto-Explore to **"Stop–Spin–Scan" Panoramic Sweeps**: every `1.5–2.0 m` (and doorways), execute a 4-second **6-stop (`60°`) zero-motion-blur `360°` Virtual-LiDAR sweep** (`360+` rays out to `5 m`) paired with **clustered Information-Gain (NBV) frontiers (`≥ 10` cells)** on a `12m × 12m` map canvas.
+   - **Phase B — Zero-Drift Position & 360° Stall Immunity (OnePlus Nord Google ARCore):**
+     - Tap the OnePlus Nord's built-in **Google ARCore 6-DoF VIO + Raw Depth API** (test Chrome WebXR `immersive-ar` `['local', 'depth-sensing', 'camera-access']` first, or sideload a lightweight `~150`-line Kotlin ARCore WebSocket streamer APK via ADB) fused with encoders + IMU via `robot_localization` EKF.
+     - Add **ARCore-vs-Encoder Stall Guard**: if wheel encoders spin while ARCore VIO reads `0.0 cm` motion → instant `WHEEL_SNAG` stop + 12 cm back-out + obstacle stamp (eliminates wheel-slip drift and blind box pushing).
+5. **Hardware & Service Polish:**
+   - Re-seat **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper wire (started reading `0` after the kitchen wheel snag).
+   - Add `ramu-camera.service`, `ramu-ai-vision.service`, `ramu-mapper.service`, `ramu-slam.service`, and `ramu-nav2.service` to `systemd` once tuning is locked.
    - Assemble Wall Dock once `M6` threaded rods & hex nuts arrive (`2026-12-26`).
