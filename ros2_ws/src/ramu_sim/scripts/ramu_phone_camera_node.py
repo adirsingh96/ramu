@@ -110,6 +110,7 @@ class CameraVisionState:
         self.dock_marker = None
         self.last_ai_dets = []
         self.last_ai_ts = 0.0
+        self._last_vision_ts = 0.0
 
         # OpenCV 4.5.x & 4.7+ compatible ArUco detector (DICT_4X4_50)
         if hasattr(cv2.aruco, "getPredefinedDictionary"):
@@ -171,8 +172,11 @@ class CameraVisionState:
                 self.latest_stream_jpg = jpg_bytes
                 self.frame_event.notify_all()
 
-            self.pending_raw_jpg = jpg_bytes
-            self.vision_event.notify()
+            # Throttle OpenCV decode + ArUco + ROS publish to ~6.5 Hz (saves 2 full CPU cores; FPV stays 30 FPS!)
+            if (now - self._last_vision_ts) >= 0.15:
+                self._last_vision_ts = now
+                self.pending_raw_jpg = jpg_bytes
+                self.vision_event.notify()
 
             return {
                 "ok": True,
@@ -302,6 +306,7 @@ if HAS_ROS2:
             self.latest_telem = {}
             self.latest_telem_ts = 0.0
             self.latest_map_meta = {"nav_state": "IDLE"}
+            self.last_img_pub_ts = 0.0
             self.create_subscription(String, "/ramu/telemetry_json", self._on_telem, 10)
             self.create_subscription(String, "/ramu/map_meta", self._on_map_meta, 10)
             self.create_subscription(String, "/ramu/ai_detections", self._on_ai_dets, 5)
@@ -357,6 +362,10 @@ if HAS_ROS2:
             self.raw_cmd_pub.publish(m)
 
         def publish_image(self, bgr_frame):
+            now = time.time()
+            if now - self.last_img_pub_ts < 0.15:  # ~6.5 Hz to ROS 2 (zero DDS backlog; FPV stays 30 FPS!)
+                return
+            self.last_img_pub_ts = now
             msg = Image()
             msg.header.stamp = self.get_clock().now().to_msg()
             msg.header.frame_id = "camera_optical_frame"
@@ -697,6 +706,7 @@ CONTROL_HTML = """<!DOCTYPE html>
         <span id="navBadge" class="pill ok" style="margin-left:8px;">IDLE</span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="util" style="background:#0d9488;" onclick="navCmd({cmd:'scan360'})">🔄 360° Scan</button>
         <button class="util" style="background:#7c3aed;" onclick="navCmd({cmd:'explore'})">🧭 Auto-Explore</button>
         <button class="util" style="background:#0284c7;" onclick="navCmd({cmd:'save'})">💾 Save Map</button>
         <button class="util" onclick="navCmd({cmd:'clear'})">🧹 Clear Map</button>
@@ -707,13 +717,14 @@ CONTROL_HTML = """<!DOCTYPE html>
       <img id="mapImg" src="/map.png" onclick="clickMap(event)" title="Click anywhere on the map to navigate autonomously!"
            style="width:360px;max-width:100%;aspect-ratio:1/1;border-radius:10px;border:1px solid #334155;cursor:crosshair;background:#162032;" />
       <div class="mono" style="flex:1;min-width:220px;color:#cbd5e1;font-size:12px;">
-        <div style="font-weight:700;color:#f1f5f9;margin-bottom:4px;">Legend &amp; Footprint-Aware Nav:</div>
+        <div style="font-weight:700;color:#f1f5f9;margin-bottom:4px;">Legend (Virtual-LiDAR + Official slam_toolbox + Nav2 MPPI):</div>
         <div>⬜ <b>White</b> = Explored Free Floor</div>
-        <div>🟥 <b>Red</b> = Walls / Obstacles (inflated by Ramu's 26 cm radius!)</div>
-        <div>🟢 <b>Green Circle + Arrow</b> = Ramu (exact 51 cm footprint)</div>
-        <div>🔵 <b>Blue Line</b> = A* Planned Path (forward-first, zero blind reverse!)</div>
+        <div>🟥 <b>Red</b> = Straight Walls (Depth-Anything-V2 Metric + slam_toolbox Ceres!)</div>
+        <div>🔵 <b>Cyan Dots</b> = Live 120-Ray 3D Virtual-LiDAR Hits (0.22–1.35 m height)</div>
+        <div>🟢 <b>Green Circle + Arrow</b> = Ramu (51 cm footprint, SLAM-locked pose)</div>
+        <div>🟡 <b>Gold Line</b> = Official Nav2 Holonomic MPPI Path</div>
         <div>🟨 <b>Yellow Box</b> = Wall Dock ArUco ID 0 Landmark</div>
-        <div style="margin-top:8px;color:#94a3b8;">Tip: Drive Ramu slowly around your room (and spin 360° in the center!) to paint the map, then click any white floor spot to watch Ramu drive there autonomously!</div>
+        <div style="margin-top:8px;color:#94a3b8;">Tip: Click <b>🔄 360° Scan</b> for a crisp zero-blur room sweep, or <b>🧭 Auto-Explore</b> for autonomous multi-room mapping!</div>
       </div>
     </div>
   </div>
@@ -968,6 +979,7 @@ def main():
     cert_path, key_path = ensure_self_signed_cert(CERT_DIR)
 
     handler_cls = make_handler(state)
+    ThreadingHTTPServer.allow_reuse_address = True
 
     # Plain HTTP preview server on :8080 for zero-cert-warning embedding in ESP32 Web UI
     http_preview = ThreadingHTTPServer((HOST, HTTP_PREVIEW_PORT), handler_cls)

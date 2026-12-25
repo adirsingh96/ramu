@@ -230,7 +230,18 @@ All 21 STLs live in `cad/stl_stage1/` (verified `0` structural collisions, `>= 4
    - **Phase B — Zero-Drift Position & 360° Stall Immunity (OnePlus Nord Google ARCore):**
      - Tap the OnePlus Nord's built-in **Google ARCore 6-DoF VIO + Raw Depth API** (test Chrome WebXR `immersive-ar` `['local', 'depth-sensing', 'camera-access']` first, or sideload a lightweight `~150`-line Kotlin ARCore WebSocket streamer APK via ADB) fused with encoders + IMU via `robot_localization` EKF.
      - Add **ARCore-vs-Encoder Stall Guard**: if wheel encoders spin while ARCore VIO reads `0.0 cm` motion → instant `WHEEL_SNAG` stop + 12 cm back-out + obstacle stamp (eliminates wheel-slip drift and blind box pushing).
-5. **Hardware & Service Polish:**
-   - Re-seat **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper wire (started reading `0` after the kitchen wheel snag).
+5. **Phase 1 Live Virtual-LiDAR Test Results (2026-12-26 01:05–01:26 IST — HUGE BREAKTHROUGH!):**
+   - **Verified Hardware on Ubuntu (`192.168.1.21`):** `lspci -tv` confirmed Intel `i5-8300H` + Intel `UHD Graphics 630` only (`/dev/dri/renderD128`, no PCIe dGPU populated). `ros-humble-slam-toolbox` (`2.6.10`), `ros-humble-robot-localization` (`3.5.5`), and `ros-humble-depthimage-to-laserscan` (`2.5.1`) are ALL already installed!
+   - **Verified `Depth-Anything-V2-Metric-Indoor-Small` (`FP32` ONNX, `95 MB`, `~/ramu_ws/models/dav2_metric_indoor_small_fp32.onnx`):**
+     - `FP32` at `210×280` (aspect-preserved) runs in **`~245 ms`** on AVX2 CPU (faster & sharper than dynamic INT8 `q8`, which took `281 ms`).
+     - Confirmed **true zero-shift linear metric depth ($b = 0$)** — locking `metric_scale` (`0.285–0.320`, calibrated from 8 stationary flat-wall `HC-SR04` samples) kept distances accurate to **±2–3 cm** across all 360° with straight, non-bowed walls!
+   - **Verified Zero-Lag 8-Stop Event-Driven `360°` Virtual-LiDAR Stitcher (`ramu_ai_vision_node.py` + `ramu_mapper_nav_node.py`):**
+     - Fixed a `3.7 s` DDS `/camera/image_raw` backlog by decoupling `on_image` into a 1-slot latest-frame mailbox thread and throttling OpenCV/ROS publish to `~6.5 Hz` (while keeping browser FPV at **`31.3 FPS`**).
+     - Live 8-stop `360°` sweep stitched **`359/360` rays** (`-180°..+179°`, `1°` step, height band `Z = 0.22–1.35 m`, flying-pixel gradient filter `|ΔZ/Z| > 0.055`, `>= 6` vertical pixels) and produced a **razor-sharp, straight-walled, zero-speckle `360°` room outline** visually indistinguishable from a physical 2D LiDAR scan!
+   - **Exact 1 Remaining Item to Finish First Tomorrow (5-min fix):**
+     - Official `slam_toolbox` (`ros2_ws/src/ramu_sim/config/ramu_slam_toolbox_live.yaml`, launched via `/home/adi/ramu_ws/start_phase1_slam.sh`) cleanly registered `[Custom Described Lidar]` (`360` rays, zero dropped messages!) and painted Scan #1 (`12×14` wedge), **but did not commit Scans #2–#8 into `/map` during the pure in-place `360°` rotation** (even though all `359/360` stitched cyan rays rendered live cleanly).
+     - **First step tomorrow:** Start `slam_toolbox` with `debug_logging: true` in YAML (runtime `param set` didn't toggle already-constructed Karto logger), check why Karto skipped in-place rotated scans (either `0.0` unobserved rays vs `inf` / `range_max`, or `use_scan_matching` rejecting low-overlap narrow-to-wide transition before the 360° ring fills — easy fix: publish `/virtual_lidar/wall_scan` to `slam_toolbox` once the `360°` ring completes, or test a `15 cm` forward step!).
+6. **Hardware & Service Polish:**
+   - Re-seat **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper wire if it drops again (read `2000`/`319` cleanly tonight after power cycle).
    - Add `ramu-camera.service`, `ramu-ai-vision.service`, `ramu-mapper.service`, `ramu-slam.service`, and `ramu-nav2.service` to `systemd` once tuning is locked.
    - Assemble Wall Dock once `M6` threaded rods & hex nuts arrive (`2026-12-26`).

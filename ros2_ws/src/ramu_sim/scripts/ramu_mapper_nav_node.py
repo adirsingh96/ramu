@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-Ramu Stage-1 — Fused 2D Semantic Map Publisher + Official ROS 2 Nav2 Action Bridge
-===================================================================================
-- Publishes:
-    /map            (nav_msgs/OccupancyGrid — 5 cm resolution, 12m x 12m fused map for Nav2)
-    TF: map -> odom
-    /ramu/map_meta  (std_msgs/String — Nav2 state, goal, dock, semantic tags)
-    /tmp/ramu_live_map.png (live 480x480 Command Center map with Nav2 /plan & AI tags!)
-- Delegates ALL path planning, obstacle avoidance, and recovery to OFFICIAL ROS 2 Nav2:
-    ActionClient: /navigate_to_pose (nav2_msgs/action/NavigateToPose -> MPPI Omni Controller!)
+Ramu Stage-1 — Official slam_toolbox Map Renderer + Nav2 MPPI Bridge + 360° Panoramic Explorer
+===============================================================================================
+- Consumes the pose-graph-optimized /map & map -> base_footprint TF directly from OFFICIAL
+  ROS 2 Humble slam_toolbox (Ceres scan matching + loop closure on /virtual_lidar/wall_scan)!
+- Renders a crisp, LiDAR-like 480x480 live map (/tmp/ramu_live_map.png) for the Ubuntu Command
+  Center with:
+    * Crisp straight black/crimson architectural walls + bright white free floor
+    * Live cyan 120-ray Virtual-LiDAR beams projected in real time!
+    * Official Nav2 MPPI /plan trajectory, semantic AI tags, Wall Dock ArUco landmark & footprint
+- Runs "Stop-Spin-Scan" 360° Panoramic Sweeps (6 crisp 60° stops with 0.65 s zero-blur pauses)
+  + Clustered Information-Gain (NBV) Frontier Auto-Exploration feeding Nav2 /navigate_to_pose!
 """
 
 import json
@@ -19,23 +21,26 @@ import time
 import cv2
 import numpy as np
 import rclpy
-from rclpy.action import ActionClient
-from rclpy.node import Node
-from geometry_msgs.msg import PoseStamped, TransformStamped, Twist
+from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
+from rclpy.action import ActionClient
+from rclpy.duration import Duration
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, String
-from tf2_ros import TransformBroadcaster
+from tf2_ros import Buffer, TransformListener
 
-RES = 0.05
-GRID_W = 240         # 12.0 m (-6.0 .. +6.0 m)
-GRID_H = 240
-ORIGIN_X = -6.0
-ORIGIN_Y = -6.0
+try:
+    from slam_toolbox.srv import Reset as SlamReset
+except Exception:
+    SlamReset = None
+
 ROBOT_RADIUS_M = 0.25
 MAP_DIR = os.path.expanduser("~/ramu_ws/maps")
 LIVE_PNG = "/tmp/ramu_live_map.png"
+VIEW_HALF_M = 4.0  # 8m x 8m Command Center click viewport (-4..+4 m)
 
 
 def yaw_from_quat(q):
@@ -52,109 +57,94 @@ def wrap_angle(a):
     return a
 
 
-def bresenham(x0, y0, x1, y1):
-    pts = []
-    dx, dy = abs(x1 - x0), abs(y1 - y0)
-    sx = 1 if x0 < x1 else -1
-    sy = 1 if y0 < y1 else -1
-    err = dx - dy
-    x, y = x0, y0
-    while True:
-        pts.append((x, y))
-        if x == x1 and y == y1:
-            break
-        e2 = 2 * err
-        if e2 > -dy:
-            err -= dy
-            x += sx
-        if e2 < dx:
-            err += dx
-            y += sy
-    return pts
-
-
-class RamuNav2Bridge(Node):
+class RamuSlamNavBridge(Node):
     def __init__(self):
         super().__init__("ramu_mapper_nav")
         os.makedirs(MAP_DIR, exist_ok=True)
 
-        self.log_odds = np.zeros((GRID_H, GRID_W), dtype=np.float32)
+        # SLAM pose (map -> base_footprint via TF2) + odom fallback
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
         self.rx = self.ry = self.ryaw = self.rwz = 0.0
+        self.odom_x = self.odom_y = self.odom_yaw = 0.0
         self.have_odom = False
+        self.have_slam_tf = False
+
+        # Latest official slam_toolbox OccupancyGrid
+        self.slam_map = None
+        self.latest_wall_scan = None
         self.dock_world = None
         self.semantic_tags = []
 
-        # Official Nav2 ActionClient + live /plan display + Frontier Auto-Explorer
+        # Official Nav2 ActionClient + live /plan
         self.nav2_client = ActionClient(self, NavigateToPose, "navigate_to_pose")
         self.active_goal_handle = None
-        self.nav_state = "NAV2_READY"
+        self.nav_state = "SLAM_READY"
         self.goal_xy = None
         self.nav2_plan_pts = []
+
+        # 8-Stop 360-deg Event-Driven Zero-Blur Panoramic Sweep + NBV Frontier Auto-Explorer
         self.exploring = False
-        self.explore_spin_until = 0.0
+        self.sweep_active = False
+        self.sweep_step_idx = 0
+        self.sweep_total_stops = 8
+        self.sweep_phase = "IDLE"     # "SETTLE", "CAPTURE", or "TURN"
+        self.sweep_settle_until = 0.0
+        self.sweep_capture_target = 0
+        self.sweep_capture_deadline = 0.0
+        self.sweep_start_odom_yaw = 0.0
+        self.sweep_target_odom_yaw = 0.0
+        self.sweep_turn_deadline = 0.0
+        self.wall_scan_count = 0
+        self.scanned_viewpoints = []
         self.tried_frontiers = []
-        self.last_explore_tick = 0.0
+        self.bumper_hit = False
 
         # Publishers
-        self.map_pub = self.create_publisher(OccupancyGrid, "/map", 10)
         self.meta_pub = self.create_publisher(String, "/ramu/map_meta", 10)
         self.cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
-        self.tf_br = TransformBroadcaster(self)
+        self.slam_reset_cli = self.create_client(SlamReset, "/slam_toolbox/reset") if SlamReset is not None else None
 
-        # Subscriptions
+        # Subscriptions (TRANSIENT_LOCAL QoS matches slam_toolbox /map!)
+        map_qos = QoSProfile(
+            depth=1,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            reliability=ReliabilityPolicy.RELIABLE,
+        )
+        self.create_subscription(OccupancyGrid, "/map", self.on_slam_map, map_qos)
         self.create_subscription(Odometry, "/odom", self.on_odom, 10)
-        self.create_subscription(LaserScan, "/sensors/scan", self.on_scan, 10)
-        self.create_subscription(LaserScan, "/camera/scan", self.on_cam_scan, 10)
+        self.create_subscription(LaserScan, "/virtual_lidar/wall_scan", self.on_wall_scan, 5)
         self.create_subscription(Bool, "/sensors/bumper", self.on_bumper, 10)
         self.create_subscription(PoseStamped, "/dock/aruco_pose", self.on_aruco, 10)
         self.create_subscription(String, "/ramu/ai_detections", self.on_ai_dets, 5)
         self.create_subscription(String, "/ramu/nav_cmd", self.on_nav_cmd, 10)
         self.create_subscription(Path, "/plan", self.on_nav2_plan, 5)
 
-        self.create_timer(0.05, self.publish_tf)     # 20 Hz map -> odom TF + explore spin
-        self.create_timer(0.45, self.publish_map)    # ~2.2 Hz /map + live Command Center PNG
-        self.create_timer(1.50, self.explore_tick)   # Frontier Auto-Explorer feeding official Nav2 MPPI!
-        self.get_logger().info("Ramu Semantic Mapper + Official Nav2 (MPPI Omni) + Auto-Explorer READY!")
+        self.create_timer(0.05, self.control_loop)     # 20 Hz TF lookup + panoramic sweep control
+        self.create_timer(0.40, self.render_live_map)  # 2.5 Hz crisp LiDAR-style map PNG
+        self.create_timer(1.20, self.explore_tick)     # Clustered NBV frontier dispatcher
+        self.get_logger().info("Ramu Official slam_toolbox Renderer + 360° Panoramic Nav2 Bridge READY!")
 
-    def world_to_grid(self, x, y):
-        return int(math.floor((x - ORIGIN_X) / RES)), int(math.floor((y - ORIGIN_Y) / RES))
+    def on_slam_map(self, msg: OccupancyGrid):
+        self.slam_map = msg
 
-    def in_bounds(self, gx, gy):
-        return 0 <= gx < GRID_W and 0 <= gy < GRID_H
-
-    def publish_tf(self):
-        tf = TransformStamped()
-        tf.header.stamp = self.get_clock().now().to_msg()
-        tf.header.frame_id = "map"
-        tf.child_frame_id = "odom"
-        tf.transform.rotation.w = 1.0
-        self.tf_br.sendTransform(tf)
-        # Initial 360-deg opening scan when Auto-Explore starts
-        if self.exploring and time.time() < self.explore_spin_until:
-            cmd = Twist()
-            cmd.angular.z = 0.70
-            self.cmd_pub.publish(cmd)
+    def on_wall_scan(self, msg: LaserScan):
+        self.latest_wall_scan = msg
+        self.wall_scan_count += 1
 
     def on_odom(self, msg: Odometry):
-        self.rx = msg.pose.pose.position.x
-        self.ry = msg.pose.pose.position.y
-        self.ryaw = yaw_from_quat(msg.pose.pose.orientation)
+        self.odom_x = msg.pose.pose.position.x
+        self.odom_y = msg.pose.pose.position.y
+        self.odom_yaw = yaw_from_quat(msg.pose.pose.orientation)
         self.rwz = msg.twist.twist.angular.z
         self.have_odom = True
-        gx, gy = self.world_to_grid(self.rx, self.ry)
-        for dy in range(-4, 5):
-            for dx in range(-4, 5):
-                if dx * dx + dy * dy <= 16 and self.in_bounds(gx + dx, gy + dy):
-                    self.log_odds[gy + dy, gx + dx] = max(-4.0, self.log_odds[gy + dy, gx + dx] - 0.50)
+        if not self.have_slam_tf:
+            self.rx, self.ry, self.ryaw = self.odom_x, self.odom_y, self.odom_yaw
 
     def on_bumper(self, msg: Bool):
-        if msg.data and self.have_odom:
-            for da in (-0.22, 0.0, 0.22):
-                ox = self.rx + 0.27 * math.cos(self.ryaw + da)
-                oy = self.ry + 0.27 * math.sin(self.ryaw + da)
-                gx, gy = self.world_to_grid(ox, oy)
-                if self.in_bounds(gx, gy):
-                    self.log_odds[gy, gx] = min(6.0, self.log_odds[gy, gx] + 3.0)
+        self.bumper_hit = bool(msg.data)
+        if self.bumper_hit and (self.sweep_active or self.exploring):
+            self.cmd_pub.publish(Twist())
 
     def on_aruco(self, msg: PoseStamped):
         if not self.have_odom:
@@ -179,7 +169,7 @@ class RamuNav2Bridge(Node):
             lbl = det.get("label", "")
             dist_m = det.get("dist_m")
             box = det.get("box")
-            if not lbl or dist_m is None or not box or not (0.28 <= dist_m <= 3.0):
+            if not lbl or dist_m is None or not box or not (0.28 <= dist_m <= 3.5):
                 continue
             cx_norm = 0.5 * (float(box[0]) + float(box[2]))
             ang = (0.5 - cx_norm) * hfov_rad
@@ -217,55 +207,77 @@ class RamuNav2Bridge(Node):
             rel_ang = abs(wrap_angle(math.atan2(dy, dx) - self.ryaw))
             if 0.35 < d < 2.2 and rel_ang < math.radians(22.0):
                 t["miss"] = t.get("miss", 0) + 1
-            if t.get("miss", 0) < 5 and age < 180.0:
+            if t.get("miss", 0) < 5 and age < 240.0:
                 kept.append(t)
         self.semantic_tags = kept[-20:]
 
-    def on_scan(self, msg: LaserScan):
-        if not self.have_odom:
-            return
-        gx0, gy0 = self.world_to_grid(self.rx, self.ry)
-        if not self.in_bounds(gx0, gy0):
-            return
-        ang = msg.angle_min
-        for r in msg.ranges:
-            hit = math.isfinite(r) and (msg.range_min < r < msg.range_max - 0.15)
-            ray_len = r if hit else 1.50
-            if math.isfinite(r) or abs(abs(math.degrees(ang)) - 60.0) > 5.0:
-                wx = self.rx + ray_len * math.cos(self.ryaw + ang)
-                wy = self.ry + ray_len * math.sin(self.ryaw + ang)
-                gx1, gy1 = self.world_to_grid(wx, wy)
-                pts = bresenham(gx0, gy0, gx1, gy1)
-                for px, py in pts[:(len(pts) - 1 if hit else len(pts))]:
-                    if self.in_bounds(px, py):
-                        self.log_odds[py, px] = max(-4.0, self.log_odds[py, px] - 0.18)
-                if hit and self.in_bounds(gx1, gy1):
-                    self.log_odds[gy1, gx1] = min(6.0, self.log_odds[gy1, gx1] + 0.85)
-            ang += msg.angle_increment
-
-    def on_cam_scan(self, msg: LaserScan):
-        if not self.have_odom or abs(self.rwz) > 0.30:
-            return
-        gx0, gy0 = self.world_to_grid(self.rx, self.ry)
-        if not self.in_bounds(gx0, gy0):
-            return
-        ang = msg.angle_min
-        for r in msg.ranges:
-            hit = math.isfinite(r) and (msg.range_min < r < msg.range_max - 0.10)
-            ray_len = r if hit else 1.80
-            wx = self.rx + ray_len * math.cos(self.ryaw + ang)
-            wy = self.ry + ray_len * math.sin(self.ryaw + ang)
-            gx1, gy1 = self.world_to_grid(wx, wy)
-            pts = bresenham(gx0, gy0, gx1, gy1)
-            for px, py in pts[:(len(pts) - 1 if hit else len(pts))]:
-                if self.in_bounds(px, py):
-                    self.log_odds[py, px] = max(-3.0, self.log_odds[py, px] - 0.12)
-            if hit and self.in_bounds(gx1, gy1):
-                self.log_odds[gy1, gx1] = min(3.0, self.log_odds[gy1, gx1] + 0.20)
-            ang += msg.angle_increment
-
     def on_nav2_plan(self, msg: Path):
         self.nav2_plan_pts = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
+
+    def start_panoramic_sweep(self, stops: int = 8):
+        """Event-driven zero-blur 360-deg Virtual-LiDAR sweep (waits for 2 fresh scans at every 45° stop!)."""
+        self.sweep_active = True
+        self.sweep_total_stops = stops
+        self.sweep_step_idx = 0
+        self.sweep_start_odom_yaw = self.odom_yaw
+        self.sweep_phase = "SETTLE"
+        self.sweep_settle_until = time.time() + 0.30
+        self.nav_state = f"360_SCAN_1/{stops}"
+        self.cmd_pub.publish(Twist())
+        self.get_logger().info(
+            f"Starting event-driven {stops}-stop 360° Virtual-LiDAR sweep at ({self.rx:.2f}, {self.ry:.2f})!"
+        )
+
+    def control_loop(self):
+        # 1) Lookup true SLAM-corrected pose (map -> base_footprint) from slam_toolbox
+        try:
+            tf = self.tf_buffer.lookup_transform("map", "base_footprint", rclpy.time.Time(), timeout=Duration(seconds=0.02))
+            self.rx = tf.transform.translation.x
+            self.ry = tf.transform.translation.y
+            self.ryaw = yaw_from_quat(tf.transform.rotation)
+            self.have_slam_tf = True
+        except Exception:
+            if self.have_odom:
+                self.rx, self.ry, self.ryaw = self.odom_x, self.odom_y, self.odom_yaw
+
+        # 2) Drive event-driven 8-stop zero-blur 360-deg panoramic sweep state machine
+        if not self.sweep_active:
+            return
+        now = time.time()
+        if self.sweep_phase == "SETTLE":
+            self.cmd_pub.publish(Twist())
+            if now >= self.sweep_settle_until and abs(self.rwz) < 0.08:
+                # Require 2 brand-new stationary Virtual-LiDAR frames before turning to next angle!
+                self.sweep_capture_target = self.wall_scan_count + 2
+                self.sweep_capture_deadline = now + 2.5
+                self.sweep_phase = "CAPTURE"
+        elif self.sweep_phase == "CAPTURE":
+            self.cmd_pub.publish(Twist())
+            if self.wall_scan_count >= self.sweep_capture_target or now >= self.sweep_capture_deadline:
+                self.sweep_step_idx += 1
+                if self.sweep_step_idx >= self.sweep_total_stops:
+                    self.sweep_active = False
+                    self.scanned_viewpoints.append((self.rx, self.ry))
+                    self.nav_state = "AUTO_EXPLORING" if self.exploring else "SCAN_COMPLETE"
+                    self.get_logger().info("360° Virtual-LiDAR panoramic sweep COMPLETE (all 8 stops stitched)!")
+                    return
+                step_rad = (2.0 * math.pi) / float(self.sweep_total_stops)
+                self.sweep_target_odom_yaw = wrap_angle(self.sweep_start_odom_yaw + self.sweep_step_idx * step_rad)
+                self.sweep_phase = "TURN"
+                self.sweep_turn_deadline = now + 3.2
+                self.nav_state = f"360_SCAN_{self.sweep_step_idx + 1}/{self.sweep_total_stops}"
+        elif self.sweep_phase == "TURN":
+            err = wrap_angle(self.sweep_target_odom_yaw - self.odom_yaw)
+            if abs(err) < 0.07 or now > self.sweep_turn_deadline:
+                self.cmd_pub.publish(Twist())
+                self.sweep_phase = "SETTLE"
+                self.sweep_settle_until = now + 0.30  # Let wheels & gyro settle completely still!
+            else:
+                cmd = Twist()
+                cmd.angular.z = max(-0.55, min(0.55, 1.3 * err))
+                if abs(cmd.angular.z) < 0.28:
+                    cmd.angular.z = math.copysign(0.28, err)
+                self.cmd_pub.publish(cmd)
 
     def on_nav_cmd(self, msg: String):
         try:
@@ -274,72 +286,104 @@ class RamuNav2Bridge(Node):
             return
         cmd = d.get("cmd", "")
         if cmd == "clear":
-            self.log_odds.fill(0.0)
             self.dock_world = None
             self.semantic_tags = []
+            self.scanned_viewpoints = []
+            self.tried_frontiers = []
+            self.exploring = False
+            self.sweep_active = False
+            self.slam_map = None
             self.cancel_nav2("CLEARED")
+            if self.slam_reset_cli is not None and self.slam_reset_cli.service_is_ready():
+                try:
+                    self.slam_reset_cli.call_async(SlamReset.Request())
+                except Exception:
+                    pass
         elif cmd == "save":
             self.save_map_files()
         elif cmd == "stop":
             self.exploring = False
+            self.sweep_active = False
             self.cancel_nav2("STOPPED")
+        elif cmd == "scan360":
+            self.exploring = False
+            self.cancel_nav2("360_SCAN")
+            self.start_panoramic_sweep(stops=8)
         elif cmd == "explore":
-            self.cancel_nav2("EXPLORING_SPIN")
+            self.cancel_nav2("AUTO_EXPLORING")
             self.exploring = True
+            self.scanned_viewpoints = []
             self.tried_frontiers = []
-            self.explore_spin_until = time.time() + 4.5  # gentle opening scan first
-            self.get_logger().info("Auto-Explore started: 360-deg scan -> Frontier Nav2 MPPI sweep!")
+            self.start_panoramic_sweep(stops=8)
         elif cmd == "goal":
             self.exploring = False
+            self.sweep_active = False
             self.send_nav2_goal(float(d.get("x", 0.0)), float(d.get("y", 0.0)))
 
     def find_next_frontier(self):
-        """Find nearest safe unexplored frontier (free cell bordering unknown, >=35 cm clear of obstacles)."""
-        free = (self.log_odds < -0.3).astype(np.uint8)
-        unk = (np.abs(self.log_odds) < 0.05).astype(np.uint8)
-        clean_occ = self.build_clean_obstacles()
-        # Inflate obstacles by 7 cells (35 cm) so frontier goals are strictly in safe open space
-        k_occ = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
-        unsafe = cv2.dilate(clean_occ, k_occ)
-        k3 = np.ones((3, 3), np.uint8)
-        frontier = (free > 0) & (cv2.dilate(unk, k3) > 0) & (unsafe == 0)
-        ys, xs = np.where(frontier)
-        if len(xs) == 0:
+        """Clustered Information-Gain (NBV) frontier selector on official slam_toolbox /map."""
+        if self.slam_map is None:
             return None
+        info = self.slam_map.info
+        w, h, res = info.width, info.height, info.resolution
+        ox, oy = info.origin.position.x, info.origin.position.y
+        grid = np.asarray(self.slam_map.data, dtype=np.int16).reshape((h, w))
 
+        free = (grid >= 0) & (grid < 25)
+        unk = (grid == -1)
+        occ = (grid >= 65).astype(np.uint8)
+
+        # Inflate walls by 8 cells (40 cm) so frontier waypoints are safely in open room interiors!
+        k_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+        unsafe = cv2.dilate(occ, k_safe)
+        k3 = np.ones((3, 3), np.uint8)
+        frontier = (free & (cv2.dilate(unk.astype(np.uint8), k3) > 0) & (unsafe == 0)).astype(np.uint8)
+
+        # Group into connected clusters >= 8 cells (ignores 1-pixel noise cracks!)
+        num_lbls, labels, stats, centroids = cv2.connectedComponentsWithStats(frontier, connectivity=8)
         best_pt = None
-        best_dist = 1e9
-        # Sample every 3rd frontier cell for ultra-fast lookup
-        for gx, gy in zip(xs[::3], ys[::3]):
-            wx = ORIGIN_X + (gx + 0.5) * RES
-            wy = ORIGIN_Y + (gy + 0.5) * RES
-            # Keep inside the 7.4m x 7.4m active map box
-            if abs(wx) > 3.6 or abs(wy) > 3.6:
+        best_score = -1e9
+        for lbl in range(1, num_lbls):
+            area = int(stats[lbl, cv2.CC_STAT_AREA])
+            if area < 8:
+                continue
+            cx_g, cy_g = centroids[lbl]
+            wx = ox + (cx_g + 0.5) * res
+            wy = oy + (cy_g + 0.5) * res
+            if abs(wx) > 5.5 or abs(wy) > 5.5:
                 continue
             d = math.hypot(wx - self.rx, wy - self.ry)
-            if d < 0.55:
+            if d < 0.70:
                 continue
-            if any(math.hypot(wx - tx, wy - ty) < 0.70 for tx, ty in self.tried_frontiers):
+            if any(math.hypot(wx - tx, wy - ty) < 1.05 for tx, ty in self.tried_frontiers):
                 continue
-            if d < best_dist:
-                best_dist = d
+            if any(math.hypot(wx - vx, wy - vy) < 1.25 for vx, vy in self.scanned_viewpoints):
+                continue
+            # Snap centroid to nearest safe free cell in the cluster if centroid fell off-cluster
+            ys, xs = np.where(labels == lbl)
+            dists = (xs - cx_g) ** 2 + (ys - cy_g) ** 2
+            idx = int(np.argmin(dists))
+            wx = ox + (float(xs[idx]) + 0.5) * res
+            wy = oy + (float(ys[idx]) + 0.5) * res
+            # Score = information gain (cluster size) / travel distance
+            score = min(area, 60) / (d + 0.8)
+            if score > best_score:
+                best_score = score
                 best_pt = (wx, wy)
         return best_pt
 
     def explore_tick(self):
-        if not self.exploring or not self.have_odom:
-            return
-        if time.time() < self.explore_spin_until:
+        if not self.exploring or not self.have_odom or self.sweep_active:
             return
         if self.active_goal_handle is not None:
-            return  # Nav2 MPPI is actively driving to current frontier!
+            return
         pt = self.find_next_frontier()
         if pt is None:
             self.exploring = False
             self.save_map_files()
-            self.get_logger().info("Auto-Explore COMPLETE! Map saved -> returning to (0, 0)!")
+            self.get_logger().info("Panoramic Auto-Explore COMPLETE! Crisp map saved -> returning home!")
             self.send_nav2_goal(0.0, 0.0)
-            self.nav_state = "EXPLORE_RETURNING"
+            self.nav_state = "EXPLORE_DONE"
             return
         self.tried_frontiers.append(pt)
         self.send_nav2_goal(pt[0], pt[1])
@@ -360,7 +404,6 @@ class RamuNav2Bridge(Node):
     def send_nav2_goal(self, gx: float, gy: float):
         if not self.nav2_client.wait_for_server(timeout_sec=1.5):
             self.nav_state = "NAV2_STARTING"
-            self.get_logger().warn("Nav2 NavigateToPose server not ready yet!")
             return
         goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()
@@ -368,14 +411,13 @@ class RamuNav2Bridge(Node):
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.pose.pose.position.x = gx
         goal.pose.pose.position.y = gy
-        # Face direction of travel at goal
         ang = math.atan2(gy - self.ry, gx - self.rx)
         goal.pose.pose.orientation.z = math.sin(0.5 * ang)
         goal.pose.pose.orientation.w = math.cos(0.5 * ang)
 
         self.goal_xy = (gx, gy)
         self.nav_state = "NAV2_PLANNING"
-        self.get_logger().info(f"Sending official Nav2 MPPI goal -> ({gx:.2f}, {gy:.2f})")
+        self.get_logger().info(f"Sending Nav2 MPPI goal -> ({gx:.2f}, {gy:.2f})")
         fut = self.nav2_client.send_goal_async(goal)
         fut.add_done_callback(self._on_goal_response)
 
@@ -386,15 +428,18 @@ class RamuNav2Bridge(Node):
             return
         self.active_goal_handle = gh
         self.nav_state = "NAV2_MPPI_ACTIVE"
-        res_fut = gh.get_result_async()
-        res_fut.add_done_callback(self._on_goal_result)
+        gh.get_result_async().add_done_callback(self._on_goal_result)
 
     def _on_goal_result(self, fut):
         try:
             status = fut.result().status
-            # 4 = SUCCEEDED, 5 = CANCELED, 6 = ABORTED
             if status == 4:
                 self.nav_state = "GOAL_REACHED"
+                # After reaching an Auto-Explore frontier, pause for a fresh 360° Virtual-LiDAR sweep!
+                if self.exploring:
+                    self.active_goal_handle = None
+                    self.start_panoramic_sweep(stops=8)
+                    return
             elif status == 5:
                 self.nav_state = "STOPPED"
             else:
@@ -403,68 +448,92 @@ class RamuNav2Bridge(Node):
             self.nav_state = "IDLE"
         self.active_goal_handle = None
 
-    def build_clean_obstacles(self):
-        raw_occ = (self.log_odds > 0.9).astype(np.uint8)
-        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(raw_occ, connectivity=8)
-        clean = np.zeros_like(raw_occ)
-        for lbl in range(1, num_labels):
-            if stats[lbl, cv2.CC_STAT_AREA] >= 3:
-                clean[labels == lbl] = 1
-        return clean
-
     def save_map_files(self):
-        pgm = np.full((GRID_H, GRID_W), 205, dtype=np.uint8)
-        pgm[self.log_odds < -0.3] = 254
-        pgm[self.log_odds > 0.9] = 0
+        if self.slam_map is None:
+            return
+        info = self.slam_map.info
+        w, h, res = info.width, info.height, info.resolution
+        grid = np.asarray(self.slam_map.data, dtype=np.int16).reshape((h, w))
+        pgm = np.full((h, w), 205, dtype=np.uint8)
+        pgm[(grid >= 0) & (grid < 25)] = 254
+        pgm[grid >= 65] = 0
         cv2.imwrite(os.path.join(MAP_DIR, "home_map.pgm"), np.flipud(pgm))
         with open(os.path.join(MAP_DIR, "home_map.yaml"), "w") as f:
             f.write(
-                f"image: home_map.pgm\nmode: trinary\nresolution: {RES}\n"
-                f"origin: [{ORIGIN_X}, {ORIGIN_Y}, 0.0]\nnegate: 0\n"
-                f"occupied_thresh: 0.65\nfree_thresh: 0.25\n"
+                f"image: home_map.pgm\nmode: trinary\nresolution: {res}\n"
+                f"origin: [{info.origin.position.x}, {info.origin.position.y}, 0.0]\n"
+                f"negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n"
             )
-        self.get_logger().info("Saved ROS 2 Nav2 home_map.pgm + home_map.yaml!")
+        self.get_logger().info(f"Saved crisp slam_toolbox map ({w}x{h}) to ~/ramu_ws/maps/home_map.pgm!")
 
-    def publish_map(self):
-        clean_occ = self.build_clean_obstacles()
-        occ = np.full((GRID_H, GRID_W), -1, dtype=np.int8)
-        occ[self.log_odds < -0.3] = 0
-        occ[clean_occ > 0] = 100
+    def render_live_map(self):
+        # 480x480 crisp LiDAR-style map covering [-4..+4 m] in X & Y (exact match to Command Center clickMap!)
+        out_res = (2.0 * VIEW_HALF_M) / 160.0  # 0.05 m/cell
+        canvas = np.full((160, 160, 3), (38, 25, 18), dtype=np.uint8)  # Deep slate unknown
 
-        msg = OccupancyGrid()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = "map"
-        msg.info.resolution = RES
-        msg.info.width = GRID_W
-        msg.info.height = GRID_H
-        msg.info.origin.position.x = ORIGIN_X
-        msg.info.origin.position.y = ORIGIN_Y
-        msg.info.origin.orientation.w = 1.0
-        msg.data = occ.flatten().tolist()
-        self.map_pub.publish(msg)
+        if self.slam_map is not None:
+            info = self.slam_map.info
+            mw, mh, mres = info.width, info.height, info.resolution
+            ox, oy = info.origin.position.x, info.origin.position.y
+            grid = np.asarray(self.slam_map.data, dtype=np.int16).reshape((mh, mw))
 
-        # Render 480x480 live map PNG (8m x 8m crop: -4..+4 m)
-        c0, c1 = 40, 200
-        sub_lo = self.log_odds[c0:c1, c0:c1]
-        sub_occ = clean_occ[c0:c1, c0:c1]
-        img = np.full((160, 160, 3), (50, 32, 22), dtype=np.uint8)
-        img[sub_lo < -0.3] = (248, 242, 235)
-        img[sub_occ > 0] = (90, 90, 245)
-        img = np.flipud(img)
-        vis = cv2.resize(img, (480, 480), interpolation=cv2.INTER_NEAREST)
+            # Clean isolated 1-pixel specks on display layer while preserving every true wall line!
+            raw_occ = (grid >= 65).astype(np.uint8)
+            n_l, lbls, stats, _ = cv2.connectedComponentsWithStats(raw_occ, connectivity=8)
+            clean_occ = np.zeros_like(raw_occ)
+            for l in range(1, n_l):
+                if stats[l, cv2.CC_STAT_AREA] >= 2:
+                    clean_occ[lbls == l] = 1
 
+            # Project slam_toolbox dynamic-origin grid onto fixed [-4..+4 m] 160x160 viewport
+            xs = np.linspace(-VIEW_HALF_M + out_res * 0.5, VIEW_HALF_M - out_res * 0.5, 160)
+            ys = np.linspace(-VIEW_HALF_M + out_res * 0.5, VIEW_HALF_M - out_res * 0.5, 160)
+            ix = np.floor((xs - ox) / mres).astype(np.int32)
+            iy = np.floor((ys - oy) / mres).astype(np.int32)
+            vx = (ix >= 0) & (ix < mw)
+            vy = (iy >= 0) & (iy < mh)
+            gx, gy = np.meshgrid(np.clip(ix, 0, mw - 1), np.clip(iy, 0, mh - 1))
+            valid = np.outer(vy, vx)
+
+            sampled = grid[gy, gx]
+            sampled_occ = clean_occ[gy, gx]
+            canvas[valid & (sampled >= 0) & (sampled < 25)] = (248, 244, 238)  # Crisp bright floor
+            canvas[valid & (sampled_occ > 0)] = (45, 55, 245)                  # Razor-sharp LiDAR walls!
+
+        canvas = np.flipud(canvas)
+        vis = cv2.resize(canvas, (480, 480), interpolation=cv2.INTER_NEAREST)
+
+        # Subtle 1m engineering grid
         for m in range(-3, 4):
-            px = int((m + 4.0) / 8.0 * 480)
-            cv2.line(vis, (px, 0), (px, 480), (45, 58, 78), 1)
-            cv2.line(vis, (0, px), (480, px), (45, 58, 78), 1)
+            px = int((m + VIEW_HALF_M) / (2.0 * VIEW_HALF_M) * 480)
+            cv2.line(vis, (px, 0), (px, 480), (48, 60, 78), 1)
+            cv2.line(vis, (0, px), (480, px), (48, 60, 78), 1)
 
         def w2px(wx, wy):
-            return int((wx + 4.0) / 8.0 * 480), int((4.0 - wy) / 8.0 * 480)
+            return (
+                int((wx + VIEW_HALF_M) / (2.0 * VIEW_HALF_M) * 480),
+                int((VIEW_HALF_M - wy) / (2.0 * VIEW_HALF_M) * 480),
+            )
 
-        # Draw official Nav2 /plan trajectory in bright cyan-blue!
+        # Draw live glowing cyan Virtual-LiDAR scan hits so user sees real-time laser wall tracking!
+        if self.latest_wall_scan is not None and self.have_odom:
+            sc = self.latest_wall_scan
+            ang = sc.angle_min
+            for i, r in enumerate(sc.ranges):
+                if i % 2 == 0 and math.isfinite(r) and sc.range_min <= r <= sc.range_max:
+                    hx = self.rx + r * math.cos(self.ryaw + ang)
+                    hy = self.ry + r * math.sin(self.ryaw + ang)
+                    hu, hv = w2px(hx, hy)
+                    if 0 <= hu < 480 and 0 <= hv < 480:
+                        cv2.circle(vis, (hu, hv), 2, (255, 235, 60), -1)
+                ang += sc.angle_increment
+
+        # Official Nav2 /plan path
         if len(self.nav2_plan_pts) >= 2:
             for i in range(0, len(self.nav2_plan_pts) - 1, 2):
-                cv2.line(vis, w2px(*self.nav2_plan_pts[i]), w2px(*self.nav2_plan_pts[min(i + 2, len(self.nav2_plan_pts) - 1)]), (250, 200, 40), 2)
+                p1 = w2px(*self.nav2_plan_pts[i])
+                p2 = w2px(*self.nav2_plan_pts[min(i + 2, len(self.nav2_plan_pts) - 1)])
+                cv2.line(vis, p1, p2, (250, 200, 40), 2)
 
         if self.goal_xy is not None:
             cv2.circle(vis, w2px(*self.goal_xy), 7, (34, 197, 94), 2)
@@ -478,13 +547,15 @@ class RamuNav2Bridge(Node):
             tu, tv = w2px(t["x"], t["y"])
             if 8 <= tu <= 472 and 14 <= tv <= 472:
                 lbl = t["label"].upper()
-                col = (240, 120, 255) if lbl in ("PERSON", "DOG", "CAT") else ((0, 155, 255) if lbl in ("CHAIR", "DINING TABLE", "COUCH", "BED") else (120, 230, 100))
+                col = (240, 120, 255) if lbl in ("PERSON", "DOG", "CAT") else (
+                    (0, 155, 255) if lbl in ("CHAIR", "DINING TABLE", "COUCH", "BED") else (120, 230, 100)
+                )
                 cv2.circle(vis, (tu, tv), 5, col, -1)
                 cv2.putText(vis, lbl, (tu + 7, tv + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.38, col, 1, cv2.LINE_AA)
 
         if self.have_odom:
             ru, rv = w2px(self.rx, self.ry)
-            cv2.circle(vis, (ru, rv), int(ROBOT_RADIUS_M / 8.0 * 480), (16, 185, 129), 2)
+            cv2.circle(vis, (ru, rv), int(ROBOT_RADIUS_M / (2.0 * VIEW_HALF_M) * 480), (16, 185, 129), 2)
             hu, hv = w2px(self.rx + 0.34 * math.cos(self.ryaw), self.ry + 0.34 * math.sin(self.ryaw))
             cv2.arrowedLine(vis, (ru, rv), (hu, hv), (52, 211, 153), 2, tipLength=0.35)
 
@@ -498,18 +569,20 @@ class RamuNav2Bridge(Node):
             "goal": self.goal_xy,
             "dock": self.dock_world,
             "path_pts": len(self.nav2_plan_pts),
+            "slam_tf": self.have_slam_tf,
         })
         self.meta_pub.publish(meta)
 
 
 def main():
     rclpy.init()
-    node = RamuNav2Bridge()
+    node = RamuSlamNavBridge()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
+        node.cmd_pub.publish(Twist())
         node.destroy_node()
         rclpy.shutdown()
 

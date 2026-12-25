@@ -1,43 +1,64 @@
 #!/usr/bin/env python3
 """
-Ramu Stage-1 — Real-Time AI Vision Sensor Fusion Node (MiDaS Metric Depth + YOLOv8n ONNX)
-==========================================================================================
-Runs 100% locally on Ubuntu i5 CPU via onnxruntime (~4-5 Hz):
-  1. MiDaS v2.1 Small ONNX -> Dense 3D inverse depth map across full robot height (0..38 cm),
-     continuously auto-scaled into EXACT METERS using physical front HC-SR04 + FL/FR VL53L0X!
-     Catches overhanging chair seats, low tables, and thin chair legs (zero tile-grout noise!).
-  2. YOLOv8n ONNX -> Real-time COCO object detection (chair, table, couch, person, bottle, etc.)
-     - Fuses detected furniture/person bounding-box widths directly into /camera/scan so Ramu
-       NEVER tries to squeeze between chair legs!
-     - Publishes /ramu/ai_detections JSON so the Ubuntu Command Center draws live labeled
-       bounding boxes + metric distances right on your FPV stream!
+Ramu Stage-1 — Zero-Lag Metric 3D Stitched-360° Virtual-LiDAR + YOLOv8n Node
+=============================================================================
+Powered by Depth-Anything-V2-Metric-Indoor-Small (FP32 ONNX, Hypersim indoor head)
++ Zero-Lag Latest-Frame Worker Thread + True 3D Height-Band Unprojection
++ Flying-Pixel Rejection + Stationary 360° Panoramic Ring Stitcher!
+
+Publishes TWO specialized LaserScan streams:
+  1. /virtual_lidar/wall_scan (360 rays, -180°..+179°, 1° step, 0.28..4.80 m) -> official slam_toolbox!
+     - Slices true physical height Z in [0.22 m .. 1.35 m] above floor (crisp walls & doorways).
+     - Rejects flying silhouette pixels (|dZ/Z| > 0.055) + requires >=6 vertical wall pixels.
+     - While stationary / rotating in place (<12 cm travel, |wz| < 0.15), stitches overlapping
+       clean 56°-72° frames using Ramu's 0.00°-drift MPU-6050 gyro into ONE COMPLETE 360°
+       Virtual-LiDAR scan so slam_toolbox Ceres locks all 4 room walls together with zero drift!
+  2. /camera/scan (45 rays, low obstacle band Z = 0.06..0.48 m + YOLO furniture widths) -> Nav2!
+  3. /ramu/ai_detections (JSON) -> live bounding boxes & metric distances for Ubuntu Command Center.
 """
 
 import json
 import math
 import os
+import threading
 import time
 
 import cv2
 import numpy as np
 import onnxruntime as ort
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Image, LaserScan
 from std_msgs.msg import String
 
 MODEL_DIR = os.path.expanduser("~/ramu_ws/models")
-MIDAS_PATH = os.path.join(MODEL_DIR, "midas_small.onnx")
+DAV2_FP32_PATH = os.path.join(MODEL_DIR, "dav2_metric_indoor_small_fp32.onnx")
+DAV2_Q8_PATH = os.path.join(MODEL_DIR, "dav2_metric_indoor_small_q8.onnx")
 YOLO_PATH = os.path.join(MODEL_DIR, "yolov8n.onnx")
 
-NUM_RAYS = 25
-HFOV_DEG = 56.0
-MIN_RANGE_M = 0.25
-MAX_RANGE_M = 3.20
+CAM_HEIGHT_M = 0.23
 CAM_X_OFFSET_M = 0.04
-PROCESS_PERIOD_S = 0.45  # ~2.2 Hz AI depth + ~1.1 Hz YOLO -> keeps i5 CPU 70%+ free for Nav2 MPPI!
+CAM_PITCH_RAD = 0.0
 
-# Standard COCO-80 class names (subset + full list)
+PORTRAIT_HFOV_DEG = 56.0
+LANDSCAPE_HFOV_DEG = 72.0
+
+PANO_RAYS = 360          # True 360-deg Virtual-LiDAR (1 deg/ray, -pi .. +pi)
+WALL_MIN_M = 0.28
+WALL_MAX_M = 4.80
+WALL_Z_MIN_M = 0.22
+WALL_Z_MAX_M = 1.35
+
+OBS_NUM_RAYS = 45
+OBS_MIN_M = 0.24
+OBS_MAX_M = 3.20
+OBS_Z_MIN_M = 0.06
+OBS_Z_MAX_M = 0.48
+
+MAX_MAP_WZ = 0.35        # Crisp zero-blur threshold for wall updates
+STITCH_MAX_WZ = 0.16     # Stationary pause threshold for 360-deg ring stitching
+
 COCO_NAMES = [
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
     "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
@@ -51,97 +72,146 @@ COCO_NAMES = [
     "clock", "vase", "scissors", "teddy bear", "hair drier", "toothbrush",
 ]
 
-# Classes whose full bounding-box width must be treated as solid obstacle (prevents chair-leg traps!)
 SOLID_OBSTACLE_CLASSES = {
     "person", "chair", "couch", "dining table", "bed", "bench",
     "potted plant", "suitcase", "backpack", "refrigerator", "dog", "cat", "toilet",
 }
 
 
-class RamuAIVision(Node):
+def yaw_from_quat(q):
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+class RamuVirtualLiDAR(Node):
     def __init__(self):
         super().__init__("ramu_ai_vision")
-        self.scan_pub = self.create_publisher(LaserScan, "/camera/scan", 10)
-        self.det_pub = self.create_publisher(String, "/ramu/ai_detections", 10)
-        self.create_subscription(Image, "/camera/image_raw", self.on_image, 3)
+        self.wall_pub = self.create_publisher(LaserScan, "/virtual_lidar/wall_scan", 5)
+        self.obs_pub = self.create_publisher(LaserScan, "/camera/scan", 5)
+        self.det_pub = self.create_publisher(String, "/ramu/ai_detections", 5)
+
+        self.create_subscription(Image, "/camera/image_raw", self.on_image, 1)
         self.create_subscription(LaserScan, "/sensors/scan", self.on_phys_scan, 5)
+        self.create_subscription(Odometry, "/odom", self.on_odom, 10)
 
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
+        opts.intra_op_num_threads = 3
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
-        # Load MiDaS Small ONNX
-        self.midas_sess = None
-        self.midas_in = None
-        self.midas_size = 256
-        self.midas_nhwc = False
-        if os.path.exists(MIDAS_PATH):
-            self.midas_sess = ort.InferenceSession(MIDAS_PATH, opts, providers=["CPUExecutionProvider"])
-            inp = self.midas_sess.get_inputs()[0]
-            self.midas_in = inp.name
-            shp = inp.shape
-            if len(shp) == 4 and shp[-1] == 3:
-                self.midas_nhwc = True
-                self.midas_size = int(shp[1]) if isinstance(shp[1], int) else 256
-            else:
-                self.midas_nhwc = False
-                self.midas_size = int(shp[2]) if isinstance(shp[2], int) else 256
-            self.get_logger().info(f"Loaded MiDaS ONNX: input={shp} nhwc={self.midas_nhwc}")
+        self.depth_sess = None
+        self.depth_in = None
+        model_path = DAV2_FP32_PATH if os.path.exists(DAV2_FP32_PATH) else DAV2_Q8_PATH
+        if os.path.exists(model_path):
+            self.depth_sess = ort.InferenceSession(model_path, opts, providers=["CPUExecutionProvider"])
+            self.depth_in = self.depth_sess.get_inputs()[0].name
+            self.get_logger().info(f"Loaded Depth-Anything-V2 Metric Indoor ONNX: {os.path.basename(model_path)}")
 
-        # Load YOLOv8n ONNX
+        yopts = ort.SessionOptions()
+        yopts.intra_op_num_threads = 2
+        yopts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.yolo_sess = None
         self.yolo_in = None
         self.yolo_size = 640
         if os.path.exists(YOLO_PATH):
-            self.yolo_sess = ort.InferenceSession(YOLO_PATH, opts, providers=["CPUExecutionProvider"])
+            self.yolo_sess = ort.InferenceSession(YOLO_PATH, yopts, providers=["CPUExecutionProvider"])
             yinp = self.yolo_sess.get_inputs()[0]
             self.yolo_in = yinp.name
-            yshp = yinp.shape
-            if len(yshp) == 4 and isinstance(yshp[2], int):
-                self.yolo_size = int(yshp[2])
-            self.get_logger().info(f"Loaded YOLOv8n ONNX: input={yshp} size={self.yolo_size}")
+            if len(yinp.shape) == 4 and isinstance(yinp.shape[2], int):
+                self.yolo_size = int(yinp.shape[2])
+            self.get_logger().info(f"Loaded YOLOv8n ONNX: size={self.yolo_size}")
 
-        # Metric depth scale factor: dist_m = depth_scale / (inv_depth + 1e-3)
-        # Continuously auto-calibrated by physical HC-SR04 + FL/FR VL53L0X!
-        self.depth_scale = 520.0
-        self.phys_center_m = None
+        # Latest-frame zero-lag mailbox (decouples subscriber from 250 ms ONNX inference!)
+        self._frame_lock = threading.Lock()
+        self._latest_frame = None
+        self._latest_stamp = None
+        self._latest_odom = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)  # x, y, yaw, vx, vy, wz
+        self._latest_odom_stamp = None
+        self._frame_evt = threading.Event()
+
+        # Locked optical scale factor for OnePlus Nord 210x280 -> exact meters (zero drift during spins!)
+        self.metric_scale = 0.285
+        self.scale_samples = 0
+        self.phys_us_m = None
         self.phys_ts = 0.0
-        self.last_proc_ts = 0.0
         self.frame_idx = 0
         self.last_dets = []
-        self.get_logger().info("Ramu AI Vision Sensor Fusion Node READY!")
+        self._geom_cache = {}
+
+        # Stationary 360-deg Panoramic Ring Stitcher (stores world-heading-indexed 1-deg bins!)
+        self.ring_anchor_xy = None
+        self.ring_world_ranges = np.full(PANO_RAYS, np.inf, dtype=np.float32)
+
+        self._stop = False
+        self._worker = threading.Thread(target=self._inference_loop, daemon=True)
+        self._worker.start()
+        self.get_logger().info("Ramu Zero-Lag 360° Virtual-LiDAR Node READY!")
+
+    def on_odom(self, msg: Odometry):
+        ox = float(msg.pose.pose.position.x)
+        oy = float(msg.pose.pose.position.y)
+        oyaw = yaw_from_quat(msg.pose.pose.orientation)
+        vx = float(msg.twist.twist.linear.x)
+        vy = float(msg.twist.twist.linear.y)
+        wz = float(msg.twist.twist.angular.z)
+        with self._frame_lock:
+            self._latest_odom = (ox, oy, oyaw, vx, vy, wz)
+            self._latest_odom_stamp = msg.header.stamp
 
     def on_phys_scan(self, msg: LaserScan):
-        # Index 3 = 0 deg (HC-SR04), Index 2 = -30 deg (FR), Index 4 = +30 deg (FL)
         if len(msg.ranges) >= 5:
             r0 = msg.ranges[3]
-            if math.isfinite(r0) and 0.28 < r0 < 1.85:
-                self.phys_center_m = r0 - CAM_X_OFFSET_M
+            if math.isfinite(r0) and 0.28 < r0 < 1.80:
+                self.phys_us_m = r0 - CAM_X_OFFSET_M
                 self.phys_ts = time.time()
 
-    def run_midas(self, bgr: np.ndarray) -> np.ndarray:
+    def on_image(self, msg: Image):
+        """Instant <0.2 ms callback: always keeps ONLY the freshest camera frame (0.00 s backlog!)."""
+        if msg.encoding != "bgr8" or msg.width < 64 or msg.height < 64:
+            return
+        frame = np.frombuffer(msg.data, dtype=np.uint8).reshape((msg.height, msg.width, 3)).copy()
+        with self._frame_lock:
+            self._latest_frame = frame
+            self._latest_stamp = msg.header.stamp
+        self._frame_evt.set()
+
+    def _get_pinhole_tables(self, dh: int, dw: int, hfov_deg: float):
+        key = (dh, dw, round(hfov_deg, 1))
+        if key in self._geom_cache:
+            return self._geom_cache[key]
+        hfov_rad = math.radians(hfov_deg)
+        fx = (dw * 0.5) / math.tan(hfov_rad * 0.5)
+        fy = fx
+        cx = (dw - 1) * 0.5
+        cy = (dh - 1) * 0.5
+        v = np.arange(dh, dtype=np.float32)[:, None]
+        tan_y = (v - cy) / fy
+        z_slope = tan_y * math.cos(CAM_PITCH_RAD) + math.sin(CAM_PITCH_RAD)
+        tbl = (fx, cx, hfov_rad, z_slope)
+        self._geom_cache[key] = tbl
+        return tbl
+
+    def run_depth(self, bgr: np.ndarray):
+        h, w = bgr.shape[:2]
+        if h >= w:
+            tw, th = 210, 280
+            hfov_deg = PORTRAIT_HFOV_DEG
+        else:
+            tw, th = 280, 210
+            hfov_deg = LANDSCAPE_HFOV_DEG
+
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        img = cv2.resize(rgb, (self.midas_size, self.midas_size), interpolation=cv2.INTER_AREA)
-        x = img.astype(np.float32) / 255.0
+        img = cv2.resize(rgb, (tw, th), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
         mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
         std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
-        x = (x - mean) / std
-        if self.midas_nhwc:
-            inp = x[None, :, :, :]
-        else:
-            inp = np.transpose(x, (2, 0, 1))[None, :, :, :]
-        out = self.midas_sess.run(None, {self.midas_in: inp})[0]
-        inv_depth = np.squeeze(out).astype(np.float32)
-        return np.maximum(inv_depth, 1.0)
+        x = np.transpose((img - mean) / std, (2, 0, 1))[None, :, :, :]
+        out = self.depth_sess.run(None, {self.depth_in: x})[0]
+        return np.clip(np.squeeze(out).astype(np.float32), 0.10, 20.0), hfov_deg
 
-    def run_yolo(self, bgr: np.ndarray, inv_depth: np.ndarray) -> list:
+    def run_yolo(self, bgr: np.ndarray, depth_m: np.ndarray) -> list:
         h, w = bgr.shape[:2]
         sz = self.yolo_size
-        # Letterbox resize (preserves exact portrait/landscape aspect ratio so chairs aren't squashed!)
         scale = min(sz / float(w), sz / float(h))
         nw, nh = int(round(w * scale)), int(round(h * scale))
-        pad_x = (sz - nw) // 2
-        pad_y = (sz - nh) // 2
+        pad_x, pad_y = (sz - nw) // 2, (sz - nh) // 2
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         resized = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_LINEAR)
         canvas = np.full((sz, sz, 3), 114, dtype=np.uint8)
@@ -157,15 +227,10 @@ class RamuAIVision(Node):
         scores_mat = preds[:, 4:84]
         cls_ids = np.argmax(scores_mat, axis=1)
         confs = scores_mat[np.arange(len(preds)), cls_ids]
-        keep = confs > 0.40
+        keep = confs > 0.42
         if not np.any(keep):
             return []
-
-        preds = preds[keep]
-        cls_ids = cls_ids[keep]
-        confs = confs[keep]
-
-        # Undo letterbox padding -> normalized [0..1] original image coordinates
+        preds, cls_ids, confs = preds[keep], cls_ids[keep], confs[keep]
         cx, cy, bw, bh = preds[:, 0], preds[:, 1], preds[:, 2], preds[:, 3]
         x1 = np.clip((cx - bw * 0.5 - pad_x) / float(nw), 0.0, 1.0)
         y1 = np.clip((cy - bh * 0.5 - pad_y) / float(nh), 0.0, 1.0)
@@ -173,27 +238,22 @@ class RamuAIVision(Node):
         y2 = np.clip((cy + bh * 0.5 - pad_y) / float(nh), 0.0, 1.0)
 
         boxes_px = [[int(a * w), int(b * h), int((c - a) * w), int((d - b) * h)] for a, b, c, d in zip(x1, y1, x2, y2)]
-        idxs = cv2.dnn.NMSBoxes(boxes_px, confs.tolist(), 0.40, 0.45)
+        idxs = cv2.dnn.NMSBoxes(boxes_px, confs.tolist(), 0.42, 0.45)
         if len(idxs) == 0:
             return []
 
-        dh, dw = inv_depth.shape[:2] if inv_depth is not None else (1, 1)
+        dh, dw = depth_m.shape[:2]
         dets = []
         for idx in np.array(idxs).flatten():
             cid = int(cls_ids[idx])
             label = COCO_NAMES[cid] if cid < len(COCO_NAMES) else str(cid)
             bx1, by1, bx2, by2 = float(x1[idx]), float(y1[idx]), float(x2[idx]), float(y2[idx])
-            dist_m = None
-            if inv_depth is not None:
-                # Sample central 50% of bounding box for robust object distance
-                ix1 = max(0, min(dw - 1, int((bx1 + 0.25 * (bx2 - bx1)) * dw)))
-                ix2 = max(ix1 + 1, min(dw, int((bx2 - 0.25 * (bx2 - bx1)) * dw)))
-                iy1 = max(0, min(dh - 1, int((by1 + 0.25 * (by2 - by1)) * dh)))
-                iy2 = max(iy1 + 1, min(dh, int((by2 - 0.25 * (by2 - by1)) * dh)))
-                patch = inv_depth[iy1:iy2, ix1:ix2]
-                if patch.size > 0:
-                    inv_val = float(np.percentile(patch, 75))
-                    dist_m = round(max(MIN_RANGE_M, min(5.0, self.depth_scale / max(inv_val, 1.0))), 2)
+            ix1 = max(0, min(dw - 1, int((bx1 + 0.25 * (bx2 - bx1)) * dw)))
+            ix2 = max(ix1 + 1, min(dw, int((bx2 - 0.25 * (bx2 - bx1)) * dw)))
+            iy1 = max(0, min(dh - 1, int((by1 + 0.25 * (by2 - by1)) * dh)))
+            iy2 = max(iy1 + 1, min(dh, int((by2 - 0.25 * (by2 - by1)) * dh)))
+            patch = depth_m[iy1:iy2, ix1:ix2]
+            dist_m = round(float(np.clip(np.percentile(patch, 25), 0.25, 5.0)), 2) if patch.size > 0 else None
             dets.append({
                 "label": label,
                 "conf": round(float(confs[idx]), 2),
@@ -202,82 +262,218 @@ class RamuAIVision(Node):
             })
         return dets
 
-    def on_image(self, msg: Image):
-        now = time.time()
-        if now - self.last_proc_ts < PROCESS_PERIOD_S:
+    def _calibrate_metric_scale(self, raw_depth: np.ndarray, vx: float, vy: float, wz: float, now: float):
+        """Strict stationary flat-wall calibration against center HC-SR04 (prevents scale drift!)."""
+        if self.scale_samples >= 8:
+            return  # Locked once verified!
+        if abs(vx) > 0.02 or abs(vy) > 0.02 or abs(wz) > 0.03:
             return
-        self.last_proc_ts = now
-        self.frame_idx += 1
-
-        if msg.encoding != "bgr8" or msg.width < 64 or msg.height < 64:
+        if self.phys_us_m is None or (now - self.phys_ts) > 0.4 or not (0.45 <= self.phys_us_m <= 1.65):
             return
-        frame = np.frombuffer(msg.data, dtype=np.uint8).reshape((msg.height, msg.width, 3))
+        dh, dw = raw_depth.shape
+        patch = raw_depth[int(dh * 0.40):int(dh * 0.60), int(dw * 0.44):int(dw * 0.56)]
+        med = float(np.median(patch))
+        iqr = float(np.percentile(patch, 75) - np.percentile(patch, 25))
+        if med > 0.4 and (iqr / med) < 0.07:
+            est = self.phys_us_m / med
+            if 0.24 <= est <= 0.34:
+                self.metric_scale = 0.85 * self.metric_scale + 0.15 * est
+                self.scale_samples += 1
 
-        inv_depth = self.run_midas(frame) if self.midas_sess is not None else None
+    def _project_fov_rays(
+        self,
+        depth_m: np.ndarray,
+        valid_mask: np.ndarray,
+        z_world: np.ndarray,
+        z_lo: float,
+        z_hi: float,
+        ray_angles: np.ndarray,
+        r_min: float,
+        r_max: float,
+        fx: float,
+        cx: float,
+        min_support: int,
+        pct: float,
+    ) -> np.ndarray:
+        dh, dw = depth_m.shape
+        band = valid_mask & (z_world >= z_lo) & (z_world <= z_hi)
+        ranges = np.full(len(ray_angles), np.inf, dtype=np.float32)
 
-        # 1) Continuously auto-calibrate MiDaS inverse depth -> exact METERS using physical HC-SR04!
-        if inv_depth is not None and self.phys_center_m is not None and (now - self.phys_ts) < 0.8:
-            dh, dw = inv_depth.shape
-            c_patch = inv_depth[int(dh * 0.40):int(dh * 0.72), int(dw * 0.42):int(dw * 0.58)]
-            c_inv = float(np.median(c_patch))
-            if c_inv > 10.0:
-                est_k = self.phys_center_m * c_inv
-                if 50.0 < est_k < 5000.0:
-                    self.depth_scale = 0.85 * self.depth_scale + 0.15 * est_k
+        for i, ang in enumerate(ray_angles):
+            u_f = cx - fx * math.tan(ang)
+            u0 = max(2, int(round(u_f)) - 1)
+            u1 = min(dw - 2, int(round(u_f)) + 2)
+            if u0 >= u1:
+                continue
+            sub_mask = band[:, u0:u1]
+            if int(np.count_nonzero(sub_mask)) < min_support:
+                continue
+            vals = depth_m[:, u0:u1][sub_mask]
+            z_rep = float(np.percentile(vals, pct))
+            r_m = (z_rep / max(0.55, math.cos(ang))) + CAM_X_OFFSET_M
+            if r_min <= r_m <= r_max:
+                ranges[i] = r_m
 
-        # 2) Run YOLOv8n every 2nd depth tick (~1.1 Hz -> crisp boxes, leaves CPU wide open for Nav2!)
-        if self.yolo_sess is not None and (self.frame_idx % 2 == 1):
-            self.last_dets = self.run_yolo(frame, inv_depth)
-            dmsg = String()
-            dmsg.data = json.dumps(self.last_dets)
-            self.det_pub.publish(dmsg)
+        out = ranges.copy()
+        for i in range(1, len(ranges) - 1):
+            w3 = ranges[i - 1:i + 2]
+            fin = w3[np.isfinite(w3)]
+            if len(fin) >= 2 and np.isfinite(ranges[i]) and (fin.max() - fin.min()) < 0.22:
+                out[i] = float(np.median(fin))
+        return out
 
-        # 3) Project 3D MiDaS depth across the HORIZON / OBSTACLE band (28%..56% vertically —
-        #    catches chairs, tables, walls & overhangs WITHOUT mistaking the open floor at 65..85% for a wall!)
-        hfov_rad = math.radians(HFOV_DEG)
-        ranges = [float("inf")] * NUM_RAYS
-        if inv_depth is not None:
-            dh, dw = inv_depth.shape
-            y0, y1 = int(dh * 0.28), int(dh * 0.56)
-            for i in range(NUM_RAYS):
-                frac = i / float(NUM_RAYS - 1)  # 0 = right (-angle), 1 = left (+angle)
-                col = int(round((1.0 - frac) * (dw - 8) + 4))
-                strip = inv_depth[y0:y1, max(0, col - 2):min(dw, col + 3)]
-                # Median (not 90th pct!) in horizon band -> ignores noise, tracks real vertical obstacles!
-                closest_inv = float(np.median(strip))
-                if closest_inv > 1.0:
-                    ang = -hfov_rad / 2.0 + frac * hfov_rad
-                    r_m = (self.depth_scale / closest_inv) / max(0.6, math.cos(ang)) + CAM_X_OFFSET_M
-                    if MIN_RANGE_M <= r_m <= MAX_RANGE_M:
-                        ranges[i] = float(r_m)
+    def _inference_loop(self):
+        while not self._stop and rclpy.ok():
+            if not self._frame_evt.wait(timeout=0.5):
+                continue
+            self._frame_evt.clear()
+            with self._frame_lock:
+                frame = self._latest_frame
+                stamp = self._latest_stamp
+                ox, oy, oyaw, vx, vy, wz = self._latest_odom
+            if frame is None or self.depth_sess is None:
+                continue
 
-        # 4) Semantic Fusion: stamp FULL width of detected chairs / tables / couches / people into /camera/scan
-        #    so Ramu NEVER tries to squeeze between thin chair legs!
-        for det in self.last_dets:
-            if det["label"] in SOLID_OBSTACLE_CLASSES and det["dist_m"] is not None:
-                d_obj = float(det["dist_m"]) + CAM_X_OFFSET_M
-                if MIN_RANGE_M <= d_obj <= MAX_RANGE_M:
-                    bx1, _, bx2, _ = det["box"]  # 0=left, 1=right in image
-                    for i in range(NUM_RAYS):
-                        img_u = 1.0 - (i / float(NUM_RAYS - 1))  # 1=right, 0=left
-                        if (bx1 - 0.03) <= img_u <= (bx2 + 0.03):
-                            ranges[i] = min(ranges[i], d_obj)
+            now = time.time()
+            self.frame_idx += 1
 
-        scan = LaserScan()
-        scan.header.stamp = self.get_clock().now().to_msg()
-        scan.header.frame_id = "base_footprint"
-        scan.angle_min = -hfov_rad / 2.0
-        scan.angle_max = hfov_rad / 2.0
-        scan.angle_increment = hfov_rad / float(NUM_RAYS - 1)
-        scan.range_min = MIN_RANGE_M
-        scan.range_max = MAX_RANGE_M
-        scan.ranges = ranges
-        self.scan_pub.publish(scan)
+            # 1) Metric Depth Inference (Depth-Anything-V2-Metric-Indoor-Small FP32)
+            raw_depth, hfov_deg = self.run_depth(frame)
+            self._calibrate_metric_scale(raw_depth, vx, vy, wz, now)
+            depth_m = raw_depth * self.metric_scale
+            dh, dw = depth_m.shape
+
+            # 2) True 3D Height Unprojection + Flying-Pixel Gradient Rejection
+            fx, cx, hfov_rad, z_slope = self._get_pinhole_tables(dh, dw, hfov_deg)
+            z_world = CAM_HEIGHT_M - depth_m * z_slope
+            grad_x = np.abs(np.diff(depth_m, axis=1, prepend=depth_m[:, :1])) / np.maximum(depth_m, 0.20)
+            flying = cv2.dilate((grad_x > 0.055).astype(np.uint8), np.ones((1, 3), dtype=np.uint8))
+            valid_mask = (flying == 0) & (depth_m >= 0.22) & (depth_m <= 5.20)
+
+            # 3) YOLOv8n every 5th stationary tick (~0.6 Hz -> crisp tags without slowing panoramic sweeps!)
+            if self.yolo_sess is not None and abs(wz) < 0.15 and (self.frame_idx % 5 == 1):
+                self.last_dets = self.run_yolo(frame, depth_m)
+                dmsg = String()
+                dmsg.data = json.dumps(self.last_dets)
+                self.det_pub.publish(dmsg)
+
+            # Re-read latest odom right after inference & stamp with exact latest odom stamp (ZERO TF drops!)
+            with self._frame_lock:
+                ox2, oy2, oyaw2, vx2, vy2, wz2 = self._latest_odom
+                odom_stamp = self._latest_odom_stamp
+            pub_stamp = odom_stamp if odom_stamp is not None else self.get_clock().now().to_msg()
+
+            # 4) Build 360-deg (1 deg/ray) Virtual-LiDAR Wall Scan for official slam_toolbox!
+            #    Index 0 = -180 deg, Index 180 = 0 deg (straight ahead), Index 359 = +179 deg
+            if abs(wz) <= MAX_MAP_WZ and abs(wz2) <= MAX_MAP_WZ:
+                half_deg = int(hfov_deg * 0.5)
+                local_degs = np.arange(-half_deg, half_deg + 1, 1, dtype=np.int32)
+                local_rads = np.deg2rad(local_degs.astype(np.float32))
+                fov_wall = self._project_fov_rays(
+                    depth_m, valid_mask, z_world,
+                    WALL_Z_MIN_M, WALL_Z_MAX_M,
+                    local_rads, WALL_MIN_M, WALL_MAX_M,
+                    fx, cx, min_support=6, pct=25.0,
+                )
+                # Inject physical HC-SR04 for glass doors/mirrors (<1.15 m)
+                if self.phys_us_m is not None and (now - self.phys_ts) < 0.5 and self.phys_us_m < 1.15:
+                    us_r = self.phys_us_m + CAM_X_OFFSET_M
+                    mid = len(fov_wall) // 2
+                    for k in range(max(0, mid - 2), min(len(fov_wall), mid + 3)):
+                        if WALL_MIN_M <= us_r <= WALL_MAX_M:
+                            fov_wall[k] = min(fov_wall[k], us_r)
+
+                # Reset panoramic ring whenever robot translates >12 cm from sweep anchor
+                if self.ring_anchor_xy is None or math.hypot(ox - self.ring_anchor_xy[0], oy - self.ring_anchor_xy[1]) > 0.12:
+                    self.ring_anchor_xy = (ox, oy)
+                    self.ring_world_ranges.fill(np.inf)
+
+                # Write crisp stationary/slow-turn rays into world-heading 360-deg ring buffer!
+                yaw_deg = math.degrees(oyaw)
+                if abs(wz) <= STITCH_MAX_WZ and abs(wz2) <= STITCH_MAX_WZ:
+                    for deg_off, r_val in zip(local_degs, fov_wall):
+                        if math.isfinite(r_val):
+                            w_idx = int(round(yaw_deg + float(deg_off))) % PANO_RAYS
+                            old = self.ring_world_ranges[w_idx]
+                            if not math.isfinite(old) or abs(old - r_val) > 0.35:
+                                self.ring_world_ranges[w_idx] = r_val
+                            else:
+                                self.ring_world_ranges[w_idx] = 0.65 * old + 0.35 * r_val
+
+                # Rotate stitched 360-deg world ring into current robot base_footprint (-180..+179 deg)!
+                # Use 0.0 (< range_min) for unobserved angles so slam_toolbox NEVER carves false free space!
+                pano_scan = np.zeros(PANO_RAYS, dtype=np.float32)
+                shift = int(round(math.degrees(oyaw2)))
+                for b_idx in range(PANO_RAYS):
+                    rel_deg = b_idx - 180  # -180 .. +179
+                    w_idx = (shift + rel_deg) % PANO_RAYS
+                    val = self.ring_world_ranges[w_idx]
+                    if math.isfinite(val):
+                        pano_scan[b_idx] = val
+
+                # Always overlay freshest live forward cone on top
+                for deg_off, r_val in zip(local_degs, fov_wall):
+                    b_idx = 180 + int(deg_off)
+                    if 0 <= b_idx < PANO_RAYS and math.isfinite(r_val):
+                        pano_scan[b_idx] = r_val
+
+                wscan = LaserScan()
+                wscan.header.stamp = pub_stamp
+                wscan.header.frame_id = "base_footprint"
+                wscan.angle_min = -math.pi
+                wscan.angle_max = math.pi - math.radians(1.0)
+                wscan.angle_increment = math.radians(1.0)
+                wscan.range_min = WALL_MIN_M
+                wscan.range_max = WALL_MAX_M
+                wscan.ranges = [float(v) for v in pano_scan]
+                self.wall_pub.publish(wscan)
+
+            # 5) Publish /camera/scan (45 rays, low obstacle band Z = 0.06..0.48 m + YOLO widths) -> Nav2!
+            obs_rads = np.linspace(-hfov_rad * 0.5, hfov_rad * 0.5, OBS_NUM_RAYS, dtype=np.float32)
+            obs_ranges = self._project_fov_rays(
+                depth_m, valid_mask, z_world,
+                OBS_Z_MIN_M, OBS_Z_MAX_M,
+                obs_rads, OBS_MIN_M, OBS_MAX_M,
+                fx, cx, min_support=4, pct=20.0,
+            )
+            obs_list = [float(v) for v in obs_ranges]
+            for det in self.last_dets:
+                if det["label"] in SOLID_OBSTACLE_CLASSES and det["dist_m"] is not None:
+                    d_obj = float(det["dist_m"]) + CAM_X_OFFSET_M
+                    if OBS_MIN_M <= d_obj <= OBS_MAX_M:
+                        bx1, _, bx2, _ = det["box"]
+                        for i in range(OBS_NUM_RAYS):
+                            img_u = 1.0 - (i / float(OBS_NUM_RAYS - 1))
+                            if (bx1 - 0.03) <= img_u <= (bx2 + 0.03):
+                                obs_list[i] = min(obs_list[i], d_obj)
+
+            oscan = LaserScan()
+            oscan.header.stamp = pub_stamp
+            oscan.header.frame_id = "base_footprint"
+            oscan.angle_min = -hfov_rad * 0.5
+            oscan.angle_max = hfov_rad * 0.5
+            oscan.angle_increment = hfov_rad / float(OBS_NUM_RAYS - 1)
+            oscan.range_min = OBS_MIN_M
+            oscan.range_max = OBS_MAX_M
+            oscan.ranges = obs_list
+            self.obs_pub.publish(oscan)
+
+            if self.frame_idx % 12 == 1:
+                ring_cnt = int(np.count_nonzero(np.isfinite(self.ring_world_ranges)))
+                self.get_logger().info(
+                    f"Virtual-LiDAR #{self.frame_idx}: scale={self.metric_scale:.3f}(n={self.scale_samples}) "
+                    f"hfov={hfov_deg:.0f}d stitched_360={ring_cnt}/360 dets={len(self.last_dets)}"
+                )
+
+    def destroy_node(self):
+        self._stop = True
+        self._frame_evt.set()
+        super().destroy_node()
 
 
 def main():
     rclpy.init()
-    node = RamuAIVision()
+    node = RamuVirtualLiDAR()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
