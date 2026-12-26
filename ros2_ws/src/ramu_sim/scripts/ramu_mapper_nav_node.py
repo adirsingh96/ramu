@@ -40,7 +40,7 @@ except Exception:
 ROBOT_RADIUS_M = 0.25
 MAP_DIR = os.path.expanduser("~/ramu_ws/maps")
 LIVE_PNG = "/tmp/ramu_live_map.png"
-VIEW_HALF_M = 4.0  # 8m x 8m Command Center click viewport (-4..+4 m)
+VIEW_HALF_M = 5.0  # 10m x 10m Command Center click viewport (-5..+5 m)
 
 
 def yaw_from_quat(q):
@@ -95,9 +95,15 @@ class RamuSlamNavBridge(Node):
         self.sweep_start_odom_yaw = 0.0
         self.sweep_target_odom_yaw = 0.0
         self.sweep_turn_deadline = 0.0
+        self.commit_origin_xy = (0.0, 0.0)
+        self.commit_vel = (0.0, 0.0)
+        self.commit_deadline = 0.0
+        self.phys_clear = {"fwd": 0.0, "left": 0.0, "right": 0.0}
         self.wall_scan_count = 0
         self.scanned_viewpoints = []
         self.tried_frontiers = []
+        self.explore_wait_until = 0.0
+        self.no_frontier_streak = 0
         self.bumper_hit = False
 
         # Publishers
@@ -113,7 +119,8 @@ class RamuSlamNavBridge(Node):
         )
         self.create_subscription(OccupancyGrid, "/map", self.on_slam_map, map_qos)
         self.create_subscription(Odometry, "/odom", self.on_odom, 10)
-        self.create_subscription(LaserScan, "/virtual_lidar/wall_scan", self.on_wall_scan, 5)
+        self.create_subscription(LaserScan, "/virtual_lidar/live_scan", self.on_wall_scan, 5)
+        self.create_subscription(LaserScan, "/sensors/scan", self.on_phys_scan, 5)
         self.create_subscription(Bool, "/sensors/bumper", self.on_bumper, 10)
         self.create_subscription(PoseStamped, "/dock/aruco_pose", self.on_aruco, 10)
         self.create_subscription(String, "/ramu/ai_detections", self.on_ai_dets, 5)
@@ -131,6 +138,15 @@ class RamuSlamNavBridge(Node):
     def on_wall_scan(self, msg: LaserScan):
         self.latest_wall_scan = msg
         self.wall_scan_count += 1
+
+    def on_phys_scan(self, msg: LaserScan):
+        # [0]=SR(-90), [2]=FR(-30), [3]=US(0), [4]=FL(+30), [6]=SL(+90)
+        if len(msg.ranges) >= 7:
+            def safe_r(v):
+                return 2.0 if (not math.isfinite(v) or v <= 0.05) else float(v)
+            self.phys_clear["right"] = safe_r(msg.ranges[0])
+            self.phys_clear["fwd"] = min(safe_r(msg.ranges[2]), safe_r(msg.ranges[3]), safe_r(msg.ranges[4]))
+            self.phys_clear["left"] = safe_r(msg.ranges[6])
 
     def on_odom(self, msg: Odometry):
         self.odom_x = msg.pose.pose.position.x
@@ -256,16 +272,42 @@ class RamuSlamNavBridge(Node):
             if self.wall_scan_count >= self.sweep_capture_target or now >= self.sweep_capture_deadline:
                 self.sweep_step_idx += 1
                 if self.sweep_step_idx >= self.sweep_total_stops:
+                    # Atomic 11 cm holonomic commit-step toward widest open direction (>55 cm clear)
+                    # so slam_toolbox (minimum_travel_distance=0.08) locks all 359/360 rays in 1 node!
+                    best_dir = max(("fwd", "left", "right"), key=lambda k: self.phys_clear.get(k, 0.0))
+                    if self.phys_clear.get(best_dir, 0.0) >= 0.55:
+                        self.commit_origin_xy = (self.odom_x, self.odom_y)
+                        self.commit_vel = (0.14, 0.0) if best_dir == "fwd" else ((0.0, 0.14) if best_dir == "left" else (0.0, -0.14))
+                        self.commit_deadline = now + 1.4
+                        self.sweep_phase = "COMMIT"
+                        self.nav_state = "360_COMMIT"
+                        self.get_logger().info(f"Committing full 360° scan with safe 11 cm {best_dir} glide!")
+                        return
                     self.sweep_active = False
                     self.scanned_viewpoints.append((self.rx, self.ry))
                     self.nav_state = "AUTO_EXPLORING" if self.exploring else "SCAN_COMPLETE"
-                    self.get_logger().info("360° Virtual-LiDAR panoramic sweep COMPLETE (all 8 stops stitched)!")
+                    self.get_logger().info("360° Virtual-LiDAR panoramic sweep COMPLETE!")
                     return
                 step_rad = (2.0 * math.pi) / float(self.sweep_total_stops)
                 self.sweep_target_odom_yaw = wrap_angle(self.sweep_start_odom_yaw + self.sweep_step_idx * step_rad)
                 self.sweep_phase = "TURN"
                 self.sweep_turn_deadline = now + 3.2
                 self.nav_state = f"360_SCAN_{self.sweep_step_idx + 1}/{self.sweep_total_stops}"
+        elif self.sweep_phase == "COMMIT":
+            moved = math.hypot(self.odom_x - self.commit_origin_xy[0], self.odom_y - self.commit_origin_xy[1])
+            if moved >= 0.11 or now >= self.commit_deadline or self.bumper_hit:
+                self.cmd_pub.publish(Twist())
+                self.sweep_active = False
+                self.scanned_viewpoints.append((self.rx, self.ry))
+                # Wait 2.5 s after commit so slam_toolbox finishes publishing the updated 360° /map!
+                self.explore_wait_until = now + 2.5
+                self.no_frontier_streak = 0
+                self.nav_state = "AUTO_EXPLORING" if self.exploring else "SCAN_COMPLETE"
+                self.get_logger().info(f"360° Virtual-LiDAR sweep COMMITTED (moved {moved*100:.1f} cm)!")
+            else:
+                cmd = Twist()
+                cmd.linear.x, cmd.linear.y = self.commit_vel
+                self.cmd_pub.publish(cmd)
         elif self.sweep_phase == "TURN":
             err = wrap_angle(self.sweep_target_odom_yaw - self.odom_yaw)
             if abs(err) < 0.07 or now > self.sweep_turn_deadline:
@@ -314,14 +356,25 @@ class RamuSlamNavBridge(Node):
             self.exploring = True
             self.scanned_viewpoints = []
             self.tried_frontiers = []
-            self.start_panoramic_sweep(stops=8)
+            self.no_frontier_streak = 0
+            # If slam_toolbox already has a rich local map (>600 free cells), dispatch first frontier immediately!
+            free_cnt = 0
+            if self.slam_map is not None:
+                arr = np.asarray(self.slam_map.data, dtype=np.int16)
+                free_cnt = int(np.count_nonzero((arr >= 0) & (arr < 25)))
+            if free_cnt >= 600:
+                self.scanned_viewpoints.append((self.rx, self.ry))
+                self.explore_wait_until = time.time() + 0.3
+                self.get_logger().info(f"Auto-Explore resuming on existing map ({free_cnt} free cells) -> picking next frontier!")
+            else:
+                self.start_panoramic_sweep(stops=8)
         elif cmd == "goal":
             self.exploring = False
             self.sweep_active = False
             self.send_nav2_goal(float(d.get("x", 0.0)), float(d.get("y", 0.0)))
 
     def find_next_frontier(self):
-        """Clustered Information-Gain (NBV) frontier selector on official slam_toolbox /map."""
+        """BFS-Reachable Clustered Information-Gain (NBV) frontier selector on official slam_toolbox /map."""
         if self.slam_map is None:
             return None
         info = self.slam_map.info
@@ -333,19 +386,32 @@ class RamuSlamNavBridge(Node):
         unk = (grid == -1)
         occ = (grid >= 65).astype(np.uint8)
 
-        # Inflate walls by 8 cells (40 cm) so frontier waypoints are safely in open room interiors!
-        k_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+        # Inflate walls by 5 cells (25 cm, Ramu radius=25 cm) for reachability BFS!
+        k_pass = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        passable = (free & (cv2.dilate(occ, k_pass) == 0)).astype(np.uint8)
+
+        # Compute connected component reachable from Ramu's current pose so we NEVER pick a goal
+        # behind a closed wall that causes Nav2 to spin & abort!
+        rgx = max(0, min(w - 1, int(math.floor((self.rx - ox) / res))))
+        rgy = max(0, min(h - 1, int(math.floor((self.ry - oy) / res))))
+        # Clear tiny 20 cm disk around Ramu's current center so BFS always seeds cleanly
+        cv2.circle(passable, (rgx, rgy), 4, 1, -1)
+        _, reach_lbls = cv2.connectedComponents(passable, connectivity=8)
+        robot_comp = int(reach_lbls[rgy, rgx])
+        reachable = (reach_lbls == robot_comp) if robot_comp > 0 else (passable > 0)
+
+        # Inflate walls by 5 cells (25 cm, Ramu radius=25 cm) for safe doorway targets
+        k_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
         unsafe = cv2.dilate(occ, k_safe)
         k3 = np.ones((3, 3), np.uint8)
-        frontier = (free & (cv2.dilate(unk.astype(np.uint8), k3) > 0) & (unsafe == 0)).astype(np.uint8)
+        frontier = (reachable & (cv2.dilate(unk.astype(np.uint8), k3) > 0) & (unsafe == 0)).astype(np.uint8)
 
-        # Group into connected clusters >= 8 cells (ignores 1-pixel noise cracks!)
         num_lbls, labels, stats, centroids = cv2.connectedComponentsWithStats(frontier, connectivity=8)
         best_pt = None
         best_score = -1e9
         for lbl in range(1, num_lbls):
             area = int(stats[lbl, cv2.CC_STAT_AREA])
-            if area < 8:
+            if area < 3:
                 continue
             cx_g, cy_g = centroids[lbl]
             wx = ox + (cx_g + 0.5) * res
@@ -353,38 +419,66 @@ class RamuSlamNavBridge(Node):
             if abs(wx) > 5.5 or abs(wy) > 5.5:
                 continue
             d = math.hypot(wx - self.rx, wy - self.ry)
-            if d < 0.70:
+            if d < 0.45:
                 continue
-            if any(math.hypot(wx - tx, wy - ty) < 1.05 for tx, ty in self.tried_frontiers):
+            if any(math.hypot(wx - tx, wy - ty) < 0.75 for tx, ty in self.tried_frontiers):
                 continue
-            if any(math.hypot(wx - vx, wy - vy) < 1.25 for vx, vy in self.scanned_viewpoints):
+            if any(math.hypot(wx - vx, wy - vy) < 0.85 for vx, vy in self.scanned_viewpoints):
                 continue
-            # Snap centroid to nearest safe free cell in the cluster if centroid fell off-cluster
             ys, xs = np.where(labels == lbl)
             dists = (xs - cx_g) ** 2 + (ys - cy_g) ** 2
             idx = int(np.argmin(dists))
             wx = ox + (float(xs[idx]) + 0.5) * res
             wy = oy + (float(ys[idx]) + 0.5) * res
-            # Score = information gain (cluster size) / travel distance
-            score = min(area, 60) / (d + 0.8)
+            score = min(area, 60) / (d + 0.6)
             if score > best_score:
                 best_score = score
                 best_pt = (wx, wy)
+        if best_pt is not None:
+            self.get_logger().info(f"Picked BFS-reachable frontier -> ({best_pt[0]:.2f}, {best_pt[1]:.2f})")
+            return best_pt
+
+        # Reachable Corner-Peek Fallback: step to the farthest reachable safe floor cell
+        # (>=25 cm from walls, >=0.75 m from prior viewpoints) so the next 360° sweep unlocks the next room!
+        safe_reach = reachable & (unsafe == 0)
+        ys, xs = np.where(safe_reach)
+        best_d = 0.0
+        for gx, gy in zip(xs[::2], ys[::2]):
+            wx = ox + (float(gx) + 0.5) * res
+            wy = oy + (float(gy) + 0.5) * res
+            d = math.hypot(wx - self.rx, wy - self.ry)
+            if d < 0.55:
+                continue
+            if any(math.hypot(wx - tx, wy - ty) < 0.70 for tx, ty in self.tried_frontiers):
+                continue
+            if any(math.hypot(wx - vx, wy - vy) < 0.75 for vx, vy in self.scanned_viewpoints):
+                continue
+            if d > best_d:
+                best_d = d
+                best_pt = (wx, wy)
+        if best_pt is not None:
+            self.get_logger().info(f"Picked Corner-Peek viewpoint -> ({best_pt[0]:.2f}, {best_pt[1]:.2f}) d={best_d:.2f}m")
         return best_pt
 
     def explore_tick(self):
         if not self.exploring or not self.have_odom or self.sweep_active:
             return
+        if time.time() < self.explore_wait_until:
+            return
         if self.active_goal_handle is not None:
             return
         pt = self.find_next_frontier()
         if pt is None:
+            self.no_frontier_streak += 1
+            if self.no_frontier_streak < 3:
+                return
             self.exploring = False
             self.save_map_files()
             self.get_logger().info("Panoramic Auto-Explore COMPLETE! Crisp map saved -> returning home!")
             self.send_nav2_goal(0.0, 0.0)
             self.nav_state = "EXPLORE_DONE"
             return
+        self.no_frontier_streak = 0
         self.tried_frontiers.append(pt)
         self.send_nav2_goal(pt[0], pt[1])
         self.nav_state = "AUTO_EXPLORING"
@@ -503,8 +597,8 @@ class RamuSlamNavBridge(Node):
         canvas = np.flipud(canvas)
         vis = cv2.resize(canvas, (480, 480), interpolation=cv2.INTER_NEAREST)
 
-        # Subtle 1m engineering grid
-        for m in range(-3, 4):
+        # Subtle 1m engineering grid across -5..+5 m
+        for m in range(-4, 5):
             px = int((m + VIEW_HALF_M) / (2.0 * VIEW_HALF_M) * 480)
             cv2.line(vis, (px, 0), (px, 480), (48, 60, 78), 1)
             cv2.line(vis, (0, px), (480, px), (48, 60, 78), 1)

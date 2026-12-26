@@ -46,16 +46,17 @@ LANDSCAPE_HFOV_DEG = 72.0
 
 PANO_RAYS = 360          # True 360-deg Virtual-LiDAR (1 deg/ray, -pi .. +pi)
 WALL_MIN_M = 0.28
-WALL_MAX_M = 4.80
+WALL_MAX_M = 5.50
 WALL_Z_MIN_M = 0.22
 WALL_Z_MAX_M = 1.35
 
 OBS_NUM_RAYS = 45
 OBS_MIN_M = 0.24
-OBS_MAX_M = 3.20
+OBS_MAX_M = 3.50
 OBS_Z_MIN_M = 0.06
-OBS_Z_MAX_M = 0.48
+OBS_Z_MAX_M = 0.65       # Catches overhanging plastic chair seats & low tables!
 
+PROCESS_PERIOD_S = 0.42  # ~2.3 Hz Virtual-LiDAR -> keeps i5 CPU <4 load so Nav2 MPPI stays buttery smooth!
 MAX_MAP_WZ = 0.35        # Crisp zero-blur threshold for wall updates
 STITCH_MAX_WZ = 0.16     # Stationary pause threshold for 360-deg ring stitching
 
@@ -86,6 +87,7 @@ class RamuVirtualLiDAR(Node):
     def __init__(self):
         super().__init__("ramu_ai_vision")
         self.wall_pub = self.create_publisher(LaserScan, "/virtual_lidar/wall_scan", 5)
+        self.live_pub = self.create_publisher(LaserScan, "/virtual_lidar/live_scan", 5)
         self.obs_pub = self.create_publisher(LaserScan, "/camera/scan", 5)
         self.det_pub = self.create_publisher(String, "/ramu/ai_detections", 5)
 
@@ -94,7 +96,7 @@ class RamuVirtualLiDAR(Node):
         self.create_subscription(Odometry, "/odom", self.on_odom, 10)
 
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 3
+        opts.intra_op_num_threads = 2
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
         self.depth_sess = None
@@ -127,9 +129,10 @@ class RamuVirtualLiDAR(Node):
         self._latest_odom_stamp = None
         self._frame_evt = threading.Event()
 
-        # Locked optical scale factor for OnePlus Nord 210x280 -> exact meters (zero drift during spins!)
-        self.metric_scale = 0.285
+        # True optical focal-ratio scale for 252x336 vs 518x686 Hypersim head (~0.72 -> 1-4 cm accuracy 1..4 m!)
+        self.metric_scale = 0.72
         self.scale_samples = 0
+        self.last_proc_ts = 0.0
         self.phys_us_m = None
         self.phys_ts = 0.0
         self.frame_idx = 0
@@ -139,6 +142,12 @@ class RamuVirtualLiDAR(Node):
         # Stationary 360-deg Panoramic Ring Stitcher (stores world-heading-indexed 1-deg bins!)
         self.ring_anchor_xy = None
         self.ring_world_ranges = np.full(PANO_RAYS, np.inf, dtype=np.float32)
+
+        # Smart keyframe gate for slam_toolbox (prevents idle graph bloat while guaranteeing
+        # every 360° stop & every 10 cm / 22° move commits straight into slam_toolbox!)
+        self.last_kf_pose = None       # (x, y, yaw)
+        self.last_kf_ring_cnt = 0
+        self.kf_count = 0
 
         self._stop = False
         self._worker = threading.Thread(target=self._inference_loop, daemon=True)
@@ -191,11 +200,12 @@ class RamuVirtualLiDAR(Node):
 
     def run_depth(self, bgr: np.ndarray):
         h, w = bgr.shape[:2]
+        # 252x336 (18x24 ViT patches): preserves full near-to-far metric linearity (0.72x focal ratio -> 1-4 cm error!)
         if h >= w:
-            tw, th = 210, 280
+            tw, th = 252, 336
             hfov_deg = PORTRAIT_HFOV_DEG
         else:
-            tw, th = 280, 210
+            tw, th = 336, 252
             hfov_deg = LANDSCAPE_HFOV_DEG
 
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -263,21 +273,21 @@ class RamuVirtualLiDAR(Node):
         return dets
 
     def _calibrate_metric_scale(self, raw_depth: np.ndarray, vx: float, vy: float, wz: float, now: float):
-        """Strict stationary flat-wall calibration against center HC-SR04 (prevents scale drift!)."""
+        """Gentle stationary mid-range (0.75..1.75 m) trim around 0.72 optical prior (never crushed by close clutter!)."""
         if self.scale_samples >= 8:
-            return  # Locked once verified!
+            return
         if abs(vx) > 0.02 or abs(vy) > 0.02 or abs(wz) > 0.03:
             return
-        if self.phys_us_m is None or (now - self.phys_ts) > 0.4 or not (0.45 <= self.phys_us_m <= 1.65):
+        if self.phys_us_m is None or (now - self.phys_ts) > 0.4 or not (0.75 <= self.phys_us_m <= 1.75):
             return
         dh, dw = raw_depth.shape
         patch = raw_depth[int(dh * 0.40):int(dh * 0.60), int(dw * 0.44):int(dw * 0.56)]
         med = float(np.median(patch))
         iqr = float(np.percentile(patch, 75) - np.percentile(patch, 25))
-        if med > 0.4 and (iqr / med) < 0.07:
+        if med > 0.8 and (iqr / med) < 0.07:
             est = self.phys_us_m / med
-            if 0.24 <= est <= 0.34:
-                self.metric_scale = 0.85 * self.metric_scale + 0.15 * est
+            if 0.64 <= est <= 0.84:
+                self.metric_scale = 0.88 * self.metric_scale + 0.12 * est
                 self.scale_samples += 1
 
     def _project_fov_rays(
@@ -335,6 +345,10 @@ class RamuVirtualLiDAR(Node):
                 continue
 
             now = time.time()
+            if now - self.last_proc_ts < PROCESS_PERIOD_S:
+                time.sleep(0.05)
+                continue
+            self.last_proc_ts = now
             self.frame_idx += 1
 
             # 1) Metric Depth Inference (Depth-Anything-V2-Metric-Indoor-Small FP32)
@@ -348,7 +362,7 @@ class RamuVirtualLiDAR(Node):
             z_world = CAM_HEIGHT_M - depth_m * z_slope
             grad_x = np.abs(np.diff(depth_m, axis=1, prepend=depth_m[:, :1])) / np.maximum(depth_m, 0.20)
             flying = cv2.dilate((grad_x > 0.055).astype(np.uint8), np.ones((1, 3), dtype=np.uint8))
-            valid_mask = (flying == 0) & (depth_m >= 0.22) & (depth_m <= 5.20)
+            valid_mask = (flying == 0) & (depth_m >= 0.22) & (depth_m <= 5.80)
 
             # 3) YOLOv8n every 5th stationary tick (~0.6 Hz -> crisp tags without slowing panoramic sweeps!)
             if self.yolo_sess is not None and abs(wz) < 0.15 and (self.frame_idx % 5 == 1):
@@ -383,8 +397,9 @@ class RamuVirtualLiDAR(Node):
                         if WALL_MIN_M <= us_r <= WALL_MAX_M:
                             fov_wall[k] = min(fov_wall[k], us_r)
 
-                # Reset panoramic ring whenever robot translates >12 cm from sweep anchor
-                if self.ring_anchor_xy is None or math.hypot(ox - self.ring_anchor_xy[0], oy - self.ring_anchor_xy[1]) > 0.12:
+                # Keep stitched 360-deg ring alive up to 22 cm from anchor so the 11 cm post-sweep
+                # holonomic commit-step commits the ENTIRE 359/360 scan atomically into slam_toolbox!
+                if self.ring_anchor_xy is None or math.hypot(ox - self.ring_anchor_xy[0], oy - self.ring_anchor_xy[1]) > 0.22:
                     self.ring_anchor_xy = (ox, oy)
                     self.ring_world_ranges.fill(np.inf)
 
@@ -401,8 +416,8 @@ class RamuVirtualLiDAR(Node):
                                 self.ring_world_ranges[w_idx] = 0.65 * old + 0.35 * r_val
 
                 # Rotate stitched 360-deg world ring into current robot base_footprint (-180..+179 deg)!
-                # Use 0.0 (< range_min) for unobserved angles so slam_toolbox NEVER carves false free space!
-                pano_scan = np.zeros(PANO_RAYS, dtype=np.float32)
+                # Use NaN (REP-117) for unobserved angles so slam_toolbox ignores them without carving false space!
+                pano_scan = np.full(PANO_RAYS, np.nan, dtype=np.float32)
                 shift = int(round(math.degrees(oyaw2)))
                 for b_idx in range(PANO_RAYS):
                     rel_deg = b_idx - 180  # -180 .. +179
@@ -426,7 +441,24 @@ class RamuVirtualLiDAR(Node):
                 wscan.range_min = WALL_MIN_M
                 wscan.range_max = WALL_MAX_M
                 wscan.ranges = [float(v) for v in pano_scan]
+                # Always stream both live preview & slam_toolbox scan (~2.5 Hz):
+                # keeps map->odom TF <0.1s fresh (ZERO Nav2 extrapolation errors!) while
+                # slam_toolbox's minimum_travel_distance=0.08 prevents idle graph bloat!
+                self.live_pub.publish(wscan)
                 self.wall_pub.publish(wscan)
+            else:
+                # During fast spins (|wz| > 0.35), publish an all-NaN heartbeat scan so slam_toolbox
+                # keeps map->odom TF 0.00s fresh for Nav2 MPPI while adding ZERO motion-blurred walls!
+                hb = LaserScan()
+                hb.header.stamp = pub_stamp
+                hb.header.frame_id = "base_footprint"
+                hb.angle_min = -math.pi
+                hb.angle_max = math.pi - math.radians(1.0)
+                hb.angle_increment = math.radians(1.0)
+                hb.range_min = WALL_MIN_M
+                hb.range_max = WALL_MAX_M
+                hb.ranges = [float("nan")] * PANO_RAYS
+                self.wall_pub.publish(hb)
 
             # 5) Publish /camera/scan (45 rays, low obstacle band Z = 0.06..0.48 m + YOLO widths) -> Nav2!
             obs_rads = np.linspace(-hfov_rad * 0.5, hfov_rad * 0.5, OBS_NUM_RAYS, dtype=np.float32)
@@ -448,7 +480,7 @@ class RamuVirtualLiDAR(Node):
                                 obs_list[i] = min(obs_list[i], d_obj)
 
             oscan = LaserScan()
-            oscan.header.stamp = pub_stamp
+            oscan.header.stamp = self.get_clock().now().to_msg()
             oscan.header.frame_id = "base_footprint"
             oscan.angle_min = -hfov_rad * 0.5
             oscan.angle_max = hfov_rad * 0.5

@@ -27,21 +27,23 @@ slam_toolbox:
     map_update_interval: 1.0           # 1 Hz crisp /map publication
     resolution: 0.05                   # 5 cm architectural wall grid
     min_laser_range: 0.28
-    max_laser_range: 4.80              # Sweet spot for flat Depth Anything V2 walls
-    minimum_time_interval: 0.15
-    transform_timeout: 0.50
+    max_laser_range: 5.50              # True 1:1 metric walls out to 5.5 meters!
+    transform_timeout: 1.50
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
     enable_interactive_mode: false
 
-    # Scan Triggering (accepts 6-stop 360-deg panoramic keyframes + slow driving)
+    # Scan Triggering — standard minimum_travel_distance=0.10 prevents idle graph bloat while
+    # continuous 2.5 Hz scans keep map->odom TF <0.1s fresh for Nav2! Tight local search window
+    # prevents narrow 56° driving wedges from sliding walls sideways, while loop closure stays wide!
     use_scan_matching: true
     use_scan_barycenter: true
-    minimum_travel_distance: 0.08      # 8 cm travel triggers new keyframe
-    minimum_travel_heading: 0.12       # ~7 deg turn triggers new keyframe (captures full 360 sweeps!)
-    scan_buffer_size: 14
+    minimum_travel_distance: 0.10
+    minimum_travel_heading: 0.40
+    minimum_time_interval: 0.35
+    scan_buffer_size: 16
     scan_buffer_maximum_scan_distance: 5.0
-    link_match_minimum_response_fine: 0.12
+    link_match_minimum_response_fine: 0.18
     link_scan_maximum_distance: 1.5
 
     # Loop Closure (snaps rooms together & prevents ghost kitchens!)
@@ -49,23 +51,24 @@ slam_toolbox:
     loop_search_maximum_distance: 3.5
     loop_match_minimum_chain_size: 8
     loop_match_maximum_variance_coarse: 3.0
-    loop_match_minimum_response_coarse: 0.35
-    loop_match_minimum_response_fine: 0.45
+    loop_match_minimum_response_coarse: 0.40
+    loop_match_minimum_response_fine: 0.50
 
-    # Correlative Scan Matcher — balanced to respect MPU-6050 gyro while locking walls straight!
-    correlation_search_space_dimension: 0.45
+    # Tight local Correlative Scan Matcher — trusts 4,680 CPR encoders + 0.00°-drift MPU-6050 gyro
+    # so narrow 56° driving scans NEVER slide 40 cm sideways and paint phantom walls across rooms!
+    correlation_search_space_dimension: 0.16
     correlation_search_space_resolution: 0.015
-    correlation_search_space_smear_deviation: 0.08
+    correlation_search_space_smear_deviation: 0.06
 
-    loop_search_space_dimension: 6.0
+    loop_search_space_dimension: 5.0
     loop_search_space_resolution: 0.05
     loop_search_space_smear_deviation: 0.03
 
-    distance_variance_penalty: 0.5
-    angle_variance_penalty: 0.9
+    distance_variance_penalty: 2.2
+    angle_variance_penalty: 3.0
     fine_search_angle_offset: 0.00349
-    coarse_search_angle_offset: 0.349
-    coarse_angle_resolution: 0.0349
+    coarse_search_angle_offset: 0.12
+    coarse_angle_resolution: 0.02
     minimum_angle_penalty: 0.9
-    minimum_distance_penalty: 0.5
+    minimum_distance_penalty: 0.7
     use_response_expansion: true

@@ -702,7 +702,7 @@ CONTROL_HTML = """<!DOCTYPE html>
   <div class="card" style="margin-top:2px;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
       <div>
-        <span style="font-weight:700;font-size:14px;color:#38bdf8;">🗺️ Live 2D Home Map (8m × 8m · Click Anywhere for Autonomous Nav!)</span>
+        <span style="font-weight:700;font-size:14px;color:#38bdf8;">🗺️ Live 2D Home Map (10m × 10m · Click Anywhere for Autonomous Nav!)</span>
         <span id="navBadge" class="pill ok" style="margin-left:8px;">IDLE</span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -741,8 +741,8 @@ function clickMap(ev){
   const r = el.getBoundingClientRect();
   const u = (ev.clientX - r.left) / r.width;
   const v = (ev.clientY - r.top) / r.height;
-  const wx = (u * 8.0) - 4.0;
-  const wy = 4.0 - (v * 8.0);
+  const wx = (u * 10.0) - 5.0;
+  const wy = 5.0 - (v * 10.0);
   navCmd({cmd:'goal', x: wx, y: wy});
 }
 setInterval(()=>{ document.getElementById('mapImg').src = '/map.png?t=' + Date.now(); }, 500);
