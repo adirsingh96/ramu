@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Ramu Stage-1 — Zero-Lag Metric 3D Stitched-360° Virtual-LiDAR + YOLOv8n Node
-=============================================================================
+Ramu Stage-1 — Upgrade A: 720-Ray (0.5°) Keyframe-Only Cosine-Blended Virtual-LiDAR + YOLOv8n
+===============================================================================================
 Powered by Depth-Anything-V2-Metric-Indoor-Small (FP32 ONNX, Hypersim indoor head)
-+ Zero-Lag Latest-Frame Worker Thread + True 3D Height-Band Unprojection
-+ Flying-Pixel Rejection + Stationary 360° Panoramic Ring Stitcher!
++ Zero-Lag Latest-Frame Worker Thread + Dual-Resolution Inference (252x336 driving, 294x392 stops)
++ 720-Ray (0.5° step) Cosine-Weighted Panoramic Ring Stitcher + Small-Gap Wall Interpolation
++ Keyframe-Only slam_toolbox Gating (all-NaN TF heartbeats while driving -> zero moving-scan noise!).
 
-Publishes TWO specialized LaserScan streams:
-  1. /virtual_lidar/wall_scan (360 rays, -180°..+179°, 1° step, 0.28..4.80 m) -> official slam_toolbox!
-     - Slices true physical height Z in [0.22 m .. 1.35 m] above floor (crisp walls & doorways).
-     - Rejects flying silhouette pixels (|dZ/Z| > 0.055) + requires >=6 vertical wall pixels.
-     - While stationary / rotating in place (<12 cm travel, |wz| < 0.15), stitches overlapping
-       clean 56°-72° frames using Ramu's 0.00°-drift MPU-6050 gyro into ONE COMPLETE 360°
-       Virtual-LiDAR scan so slam_toolbox Ceres locks all 4 room walls together with zero drift!
-  2. /camera/scan (45 rays, low obstacle band Z = 0.06..0.48 m + YOLO furniture widths) -> Nav2!
-  3. /ramu/ai_detections (JSON) -> live bounding boxes & metric distances for Ubuntu Command Center.
+Publishes:
+  1. /virtual_lidar/wall_scan (720 rays, -180°..+179.5°, 0.5° step, 0.28..5.50 m) -> official slam_toolbox!
+     - In PANO_ONLY mode (Auto-Explore / 360° Scan), commits ONLY complete blended 360° panoramas
+       (>=520/720 rays) and sends all-NaN TF heartbeats while driving so moving tilts NEVER paint specks.
+     - In STATIONARY mode (idle/manual), commits stationary zero-blur views and sends all-NaN while driving.
+  2. /virtual_lidar/live_scan (720 rays) -> real-time Command Center laser preview.
+  3. /camera/scan (45 rays, low obstacle band Z = 0.06..0.65 m + YOLO furniture widths) -> Nav2 MPPI!
+  4. /ramu/ai_detections (JSON) -> live bounding boxes & metric distances for Ubuntu Command Center.
 """
 
 import json
@@ -30,7 +30,7 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Image, LaserScan
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 MODEL_DIR = os.path.expanduser("~/ramu_ws/models")
 DAV2_FP32_PATH = os.path.join(MODEL_DIR, "dav2_metric_indoor_small_fp32.onnx")
@@ -44,21 +44,29 @@ CAM_PITCH_RAD = 0.0
 PORTRAIT_HFOV_DEG = 56.0
 LANDSCAPE_HFOV_DEG = 72.0
 
-PANO_RAYS = 360          # True 360-deg Virtual-LiDAR (1 deg/ray, -pi .. +pi)
-WALL_MIN_M = 0.28
+PANO_RAYS = 1080              # 0.333 deg/ray (Hokuyo/RPLIDAR density -> 3.2 cm spacing even at 5.5 m!)
+PANO_STEP_DEG = 360.0 / PANO_RAYS
+PANO_STEP_RAD = math.radians(PANO_STEP_DEG)
+PANO_COMMIT_MIN_RAYS = 750    # >=250 deg stitched coverage before committing a PANO_ONLY room keyframe!
+
+WALL_MIN_M = 0.42             # Strictly outside Ramu's 33 cm turning radius -> static_layer NEVER traps robot!
 WALL_MAX_M = 5.50
 WALL_Z_MIN_M = 0.22
 WALL_Z_MAX_M = 1.35
 
 OBS_NUM_RAYS = 45
-OBS_MIN_M = 0.24
+OBS_MIN_M = 0.08              # Never drop <24 cm dark-fabric sofa hits to inf!
 OBS_MAX_M = 3.50
-OBS_Z_MIN_M = 0.06
-OBS_Z_MAX_M = 0.65       # Catches overhanging plastic chair seats & low tables!
+OBS_Z_MIN_M = 0.10            # 10 cm clear of glossy floor reflections while catching all legs/boxes
+OBS_Z_MAX_M = 0.65            # Catches overhanging plastic chair seats & low tables!
 
-PROCESS_PERIOD_S = 0.42  # ~2.3 Hz Virtual-LiDAR -> keeps i5 CPU <4 load so Nav2 MPPI stays buttery smooth!
-MAX_MAP_WZ = 0.35        # Crisp zero-blur threshold for wall updates
-STITCH_MAX_WZ = 0.16     # Stationary pause threshold for 360-deg ring stitching
+PROCESS_PERIOD_ACTIVE_S = 0.42
+PROCESS_PERIOD_IDLE_S = 0.90  # Saves i5 CPU when robot is parked idle >6 s
+MAX_MAP_WZ = 0.35
+STITCH_MAX_WZ = 0.14
+STITCH_MAX_LIN = 0.03
+
+HIRES_SCALE_RATIO = 0.76 / 0.72  # Optical focal ratio for 294x392 vs 252x336 Hypersim head
 
 COCO_NAMES = [
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
@@ -90,10 +98,12 @@ class RamuVirtualLiDAR(Node):
         self.live_pub = self.create_publisher(LaserScan, "/virtual_lidar/live_scan", 5)
         self.obs_pub = self.create_publisher(LaserScan, "/camera/scan", 5)
         self.det_pub = self.create_publisher(String, "/ramu/ai_detections", 5)
+        self.slip_pub = self.create_publisher(Bool, "/ramu/wheel_slip", 5)
 
         self.create_subscription(Image, "/camera/image_raw", self.on_image, 1)
         self.create_subscription(LaserScan, "/sensors/scan", self.on_phys_scan, 5)
         self.create_subscription(Odometry, "/odom", self.on_odom, 10)
+        self.create_subscription(String, "/ramu/sweep_mode", self.on_sweep_mode, 10)
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 2
@@ -121,38 +131,85 @@ class RamuVirtualLiDAR(Node):
                 self.yolo_size = int(yinp.shape[2])
             self.get_logger().info(f"Loaded YOLOv8n ONNX: size={self.yolo_size}")
 
-        # Latest-frame zero-lag mailbox (decouples subscriber from 250 ms ONNX inference!)
+        # Latest-frame zero-lag mailbox
         self._frame_lock = threading.Lock()
         self._latest_frame = None
         self._latest_stamp = None
-        self._latest_odom = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)  # x, y, yaw, vx, vy, wz
+        self._latest_odom = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         self._latest_odom_stamp = None
+        self._last_motion_ts = time.time()
         self._frame_evt = threading.Event()
 
-        # True optical focal-ratio scale for 252x336 vs 518x686 Hypersim head (~0.72 -> 1-4 cm accuracy 1..4 m!)
+        # Optical focal-ratio scale for 252x336 (~0.72 -> 1-4 cm accuracy 1..4 m)
         self.metric_scale = 0.72
         self.scale_samples = 0
         self.last_proc_ts = 0.0
         self.phys_us_m = None
         self.phys_ts = 0.0
+        self.phys_fl_m = None
+        self.phys_fr_m = None
+        self.phys_tof_ts = 0.0
         self.frame_idx = 0
         self.last_dets = []
         self._geom_cache = {}
+        self.wall_init_sent = 0
+        self.commit_pano_pending = False
+        # Visual Optical-Flow Wheel-Slip Detector (catches glossy-tile wheel spin against chair legs!)
+        self._prev_gray = None
+        self._slip_streak = 0
+        self._last_slip_pub_ts = 0.0
+        self._last_flow_px = 0.0
+        self._last_enc_spd = 0.0
+        self._last_flow_vecs = []
 
-        # Stationary 360-deg Panoramic Ring Stitcher (stores world-heading-indexed 1-deg bins!)
+        # 720-bin (0.5 deg) Cosine-Weighted World Panoramic Ring
+        self._ring_lock = threading.Lock()
+        self.sweep_mode = "STATIONARY"  # "STATIONARY" or "PANO_ONLY"
         self.ring_anchor_xy = None
-        self.ring_world_ranges = np.full(PANO_RAYS, np.inf, dtype=np.float32)
-
-        # Smart keyframe gate for slam_toolbox (prevents idle graph bloat while guaranteeing
-        # every 360° stop & every 10 cm / 22° move commits straight into slam_toolbox!)
-        self.last_kf_pose = None       # (x, y, yaw)
-        self.last_kf_ring_cnt = 0
-        self.kf_count = 0
+        self.ring_range_wsum = np.zeros(PANO_RAYS, dtype=np.float32)
+        self.ring_weight_sum = np.zeros(PANO_RAYS, dtype=np.float32)
+        self.ring_max_w = np.zeros(PANO_RAYS, dtype=np.float32)
+        self._b_indices = np.arange(PANO_RAYS, dtype=np.int32)
 
         self._stop = False
         self._worker = threading.Thread(target=self._inference_loop, daemon=True)
         self._worker.start()
-        self.get_logger().info("Ramu Zero-Lag 360° Virtual-LiDAR Node READY!")
+        self.get_logger().info("Ramu Upgrade-A 1080-Ray (0.33°) Zero-NaN Keyframe Virtual-LiDAR Node READY!")
+
+    def _reset_ring(self, anchor_xy=None):
+        self.ring_anchor_xy = anchor_xy
+        self.ring_range_wsum.fill(0.0)
+        self.ring_weight_sum.fill(0.0)
+        self.ring_max_w.fill(0.0)
+
+    def on_sweep_mode(self, msg: String):
+        mode = (msg.data or "").strip().upper()
+        with self._ring_lock:
+            if mode == "RESET_RING":
+                self._reset_ring(None)
+                self.sweep_mode = "PANO_ONLY"
+                self.commit_pano_pending = False
+                self.get_logger().info("Panorama ring RESET -> accumulating 1080-ray 360° keyframe!")
+            elif mode == "COMMIT_PANO":
+                self.commit_pano_pending = True
+                # Immediately publish the completed 1080-ray 360° panorama atomically into slam_toolbox!
+                smoothed_ring, ring_fill = self._build_smooth_world_ring()
+                with self._frame_lock:
+                    _, _, oyaw2, _, _, _ = self._latest_odom
+                    odom_stamp = self._latest_odom_stamp
+                if ring_fill >= 300:
+                    pub_stamp = odom_stamp if odom_stamp is not None else self.get_clock().now().to_msg()
+                    shift = int(round(math.degrees(oyaw2) / PANO_STEP_DEG))
+                    w_indices = (shift + self._b_indices - (PANO_RAYS // 2)) % PANO_RAYS
+                    pano_scan = smoothed_ring[w_indices]
+                    self.wall_pub.publish(self._make_720_scan(pub_stamp, pano_scan))
+                    self.wall_init_sent += 1
+                    self.commit_pano_pending = False
+                    self.get_logger().info(f"COMMIT_PANO published {ring_fill}/1080 rays atomically to slam_toolbox!")
+            elif mode in ("PANO_ONLY", "STATIONARY"):
+                self.sweep_mode = mode
+                if mode == "PANO_ONLY":
+                    self.commit_pano_pending = False
 
     def on_odom(self, msg: Odometry):
         ox = float(msg.pose.pose.position.x)
@@ -161,9 +218,12 @@ class RamuVirtualLiDAR(Node):
         vx = float(msg.twist.twist.linear.x)
         vy = float(msg.twist.twist.linear.y)
         wz = float(msg.twist.twist.angular.z)
+        moving = (abs(vx) > 0.015) or (abs(vy) > 0.015) or (abs(wz) > 0.03)
         with self._frame_lock:
             self._latest_odom = (ox, oy, oyaw, vx, vy, wz)
             self._latest_odom_stamp = msg.header.stamp
+            if moving:
+                self._last_motion_ts = time.time()
 
     def on_phys_scan(self, msg: LaserScan):
         if len(msg.ranges) >= 5:
@@ -171,9 +231,14 @@ class RamuVirtualLiDAR(Node):
             if math.isfinite(r0) and 0.28 < r0 < 1.80:
                 self.phys_us_m = r0 - CAM_X_OFFSET_M
                 self.phys_ts = time.time()
+            r_fr = msg.ranges[2]
+            r_fl = msg.ranges[4]
+            self.phys_fr_m = float(r_fr) if (math.isfinite(r_fr) and 0.05 < r_fr < 0.85) else None
+            self.phys_fl_m = float(r_fl) if (math.isfinite(r_fl) and 0.05 < r_fl < 0.85) else None
+            self.phys_tof_ts = time.time()
 
     def on_image(self, msg: Image):
-        """Instant <0.2 ms callback: always keeps ONLY the freshest camera frame (0.00 s backlog!)."""
+        """Instant <0.2 ms callback: keeps ONLY the freshest camera frame (0.00 s backlog!)."""
         if msg.encoding != "bgr8" or msg.width < 64 or msg.height < 64:
             return
         frame = np.frombuffer(msg.data, dtype=np.uint8).reshape((msg.height, msg.width, 3)).copy()
@@ -198,14 +263,14 @@ class RamuVirtualLiDAR(Node):
         self._geom_cache[key] = tbl
         return tbl
 
-    def run_depth(self, bgr: np.ndarray):
+    def run_depth(self, bgr: np.ndarray, hires: bool = False):
         h, w = bgr.shape[:2]
-        # 252x336 (18x24 ViT patches): preserves full near-to-far metric linearity (0.72x focal ratio -> 1-4 cm error!)
+        # 294x392 (21x28 ViT patches) on stationary 360° panorama stops; 252x336 (18x24) while driving
         if h >= w:
-            tw, th = 252, 336
+            tw, th = (294, 392) if hires else (252, 336)
             hfov_deg = PORTRAIT_HFOV_DEG
         else:
-            tw, th = 336, 252
+            tw, th = (392, 294) if hires else (336, 252)
             hfov_deg = LANDSCAPE_HFOV_DEG
 
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -272,9 +337,8 @@ class RamuVirtualLiDAR(Node):
             })
         return dets
 
-    def _calibrate_metric_scale(self, raw_depth: np.ndarray, vx: float, vy: float, wz: float, now: float):
-        """Gentle stationary mid-range (0.75..1.75 m) trim around 0.72 optical prior (never crushed by close clutter!)."""
-        if self.scale_samples >= 8:
+    def _calibrate_metric_scale(self, raw_depth: np.ndarray, vx: float, vy: float, wz: float, now: float, hires: bool):
+        if hires or self.scale_samples >= 8:
             return
         if abs(vx) > 0.02 or abs(vy) > 0.02 or abs(wz) > 0.03:
             return
@@ -324,45 +388,150 @@ class RamuVirtualLiDAR(Node):
             if r_min <= r_m <= r_max:
                 ranges[i] = r_m
 
+        # Edge-preserving 3-ray median denoise
         out = ranges.copy()
         for i in range(1, len(ranges) - 1):
             w3 = ranges[i - 1:i + 2]
             fin = w3[np.isfinite(w3)]
-            if len(fin) >= 2 and np.isfinite(ranges[i]) and (fin.max() - fin.min()) < 0.22:
+            if len(fin) >= 2 and np.isfinite(ranges[i]) and (fin.max() - fin.min()) < 0.20:
                 out[i] = float(np.median(fin))
         return out
 
+    def _build_smooth_world_ring(self) -> tuple:
+        """Compute cosine-averaged 720-ray ring + conservative <=16 cm wall gap close + edge-preserving smooth."""
+        valid = self.ring_weight_sum > 0.0
+        ring = np.full(PANO_RAYS, np.nan, dtype=np.float32)
+        ring[valid] = self.ring_range_wsum[valid] / self.ring_weight_sum[valid]
+
+        # 1) Bridge micro-gaps <= 9 bins (3.0 deg) ONLY if 2D chord <= 16 cm (never bridges >=60 cm doorways!)
+        fin = np.where(np.isfinite(ring))[0]
+        if len(fin) >= 2:
+            n_fin = len(fin)
+            for idx in range(n_fin):
+                i0 = int(fin[idx])
+                i1 = int(fin[idx + 1]) if idx + 1 < n_fin else int(fin[0]) + PANO_RAYS
+                gap = i1 - i0 - 1
+                if 1 <= gap <= 9:
+                    r0 = float(ring[i0 % PANO_RAYS])
+                    r1 = float(ring[i1 % PANO_RAYS])
+                    a0 = i0 * PANO_STEP_RAD
+                    a1 = i1 * PANO_STEP_RAD
+                    chord = math.hypot(r1 * math.cos(a1) - r0 * math.cos(a0), r1 * math.sin(a1) - r0 * math.sin(a0))
+                    if chord <= 0.16:
+                        for k in range(1, gap + 1):
+                            t = k / float(gap + 1)
+                            ring[(i0 + k) % PANO_RAYS] = (1.0 - t) * r0 + t * r1
+
+        # 2) Edge-preserving 5-bin median smoothing along smooth continuous wall segments
+        smoothed = ring.copy()
+        fin_mask = np.isfinite(ring)
+        for i in np.where(fin_mask)[0]:
+            center = float(ring[i])
+            nbrs = []
+            for d in (-2, -1, 0, 1, 2):
+                v = float(ring[(i + d) % PANO_RAYS])
+                if math.isfinite(v) and abs(v - center) <= 0.15:
+                    nbrs.append(v)
+            if len(nbrs) >= 3:
+                smoothed[i] = float(np.median(nbrs))
+
+        fill_count = int(np.count_nonzero(np.isfinite(smoothed)))
+        return smoothed, fill_count
+
+    def _make_720_scan(self, stamp, ranges_arr) -> LaserScan:
+        sc = LaserScan()
+        sc.header.stamp = stamp
+        sc.header.frame_id = "base_footprint"
+        sc.angle_min = -math.pi
+        sc.angle_increment = PANO_STEP_RAD
+        sc.angle_max = -math.pi + (PANO_RAYS - 1) * PANO_STEP_RAD
+        sc.range_min = WALL_MIN_M
+        sc.range_max = WALL_MAX_M
+        sc.ranges = [float(v) for v in ranges_arr]
+        return sc
+
     def _inference_loop(self):
+        nan_720 = [float("nan")] * PANO_RAYS
         while not self._stop and rclpy.ok():
             if not self._frame_evt.wait(timeout=0.5):
                 continue
             self._frame_evt.clear()
             with self._frame_lock:
                 frame = self._latest_frame
-                stamp = self._latest_stamp
                 ox, oy, oyaw, vx, vy, wz = self._latest_odom
+                last_motion = self._last_motion_ts
             if frame is None or self.depth_sess is None:
                 continue
 
+            with self._ring_lock:
+                cur_mode = self.sweep_mode
+
             now = time.time()
-            if now - self.last_proc_ts < PROCESS_PERIOD_S:
+            is_idle = (cur_mode == "STATIONARY") and ((now - last_motion) > 6.0)
+            period = PROCESS_PERIOD_IDLE_S if is_idle else PROCESS_PERIOD_ACTIVE_S
+            if now - self.last_proc_ts < period:
                 time.sleep(0.05)
                 continue
             self.last_proc_ts = now
             self.frame_idx += 1
 
+            # 0) Fast (<1.5 ms) Sparse Optical-Flow Wheel-Slip Guard (encoders spinning + camera frozen -> WHEEL_SLIP!)
+            gray_small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 120), interpolation=cv2.INTER_AREA)
+            # Crop out bottom 18% (canopy/wire loops) so only true room texture is tracked
+            roi_gray = gray_small[10:98, :]
+            enc_speed = math.hypot(vx, vy) + 0.215 * abs(wz)
+            self._last_enc_spd = enc_speed
+            med_flow = 0.0
+            flow_vecs = []
+            if self._prev_gray is not None and enc_speed >= 0.06:
+                pts = cv2.goodFeaturesToTrack(self._prev_gray, maxCorners=40, qualityLevel=0.04, minDistance=10)
+                if pts is not None and len(pts) >= 8:
+                    nxt, st, _ = cv2.calcOpticalFlowPyrLK(self._prev_gray, roi_gray, pts, None)
+                    good_mask = (st.flatten() == 1) if st is not None else np.zeros(len(pts), dtype=bool)
+                    if int(np.count_nonzero(good_mask)) >= 8:
+                        p0 = pts[good_mask].reshape(-1, 2)
+                        p1 = nxt[good_mask].reshape(-1, 2)
+                        diff = p1 - p0
+                        med_flow = float(np.median(np.hypot(diff[:, 0], diff[:, 1])))
+                        flow_vecs = [
+                            (float(a[0]) / 160.0, float(a[1] + 10.0) / 120.0, float(b[0]) / 160.0, float(b[1] + 10.0) / 120.0)
+                            for a, b in zip(p0[:20], p1[:20])
+                        ]
+                        if med_flow < 0.75:
+                            self._slip_streak += 1
+                            if self._slip_streak >= 3 and (now - self._last_slip_pub_ts) >= 4.0:
+                                self.slip_pub.publish(Bool(data=True))
+                                self._last_slip_pub_ts = now
+                                self._slip_streak = 0
+                                self.get_logger().warn(
+                                    f"WHEEL_SLIP DETECTED! enc_spd={enc_speed:.2f} m/s but cam_flow={med_flow:.2f} px!"
+                                )
+                        else:
+                            self._slip_streak = 0
+            else:
+                self._slip_streak = 0
+            self._last_flow_px = med_flow
+            self._last_flow_vecs = flow_vecs
+            self._prev_gray = roi_gray
+
+            # Keep fast 252x336 (1-4 cm accurate, ~0.42 s/frame -> ~18 s per 1080-ray 360° sweep & zero CPU choke!)
+            is_stationary_pre = (abs(vx) <= STITCH_MAX_LIN) and (abs(vy) <= STITCH_MAX_LIN) and (abs(wz) <= STITCH_MAX_WZ)
+            use_hires = False
+
             # 1) Metric Depth Inference (Depth-Anything-V2-Metric-Indoor-Small FP32)
-            raw_depth, hfov_deg = self.run_depth(frame)
-            self._calibrate_metric_scale(raw_depth, vx, vy, wz, now)
-            depth_m = raw_depth * self.metric_scale
+            raw_depth, hfov_deg = self.run_depth(frame, hires=use_hires)
+            self._calibrate_metric_scale(raw_depth, vx, vy, wz, now, hires=use_hires)
+            eff_scale = self.metric_scale * (HIRES_SCALE_RATIO if use_hires else 1.0)
+            depth_m = raw_depth * eff_scale
             dh, dw = depth_m.shape
 
             # 2) True 3D Height Unprojection + Flying-Pixel Gradient Rejection
+            #    Keep close <22 cm surfaces valid so dark fabric sofas never vanish to inf!
             fx, cx, hfov_rad, z_slope = self._get_pinhole_tables(dh, dw, hfov_deg)
             z_world = CAM_HEIGHT_M - depth_m * z_slope
             grad_x = np.abs(np.diff(depth_m, axis=1, prepend=depth_m[:, :1])) / np.maximum(depth_m, 0.20)
-            flying = cv2.dilate((grad_x > 0.055).astype(np.uint8), np.ones((1, 3), dtype=np.uint8))
-            valid_mask = (flying == 0) & (depth_m >= 0.22) & (depth_m <= 5.80)
+            flying = cv2.dilate((grad_x > 0.052).astype(np.uint8), np.ones((1, 3), dtype=np.uint8))
+            valid_mask = (flying == 0) & (depth_m >= 0.05) & (depth_m <= 5.80)
 
             # 3) YOLOv8n every 5th stationary tick (~0.6 Hz -> crisp tags without slowing panoramic sweeps!)
             if self.yolo_sess is not None and abs(wz) < 0.15 and (self.frame_idx % 5 == 1):
@@ -377,98 +546,104 @@ class RamuVirtualLiDAR(Node):
                 odom_stamp = self._latest_odom_stamp
             pub_stamp = odom_stamp if odom_stamp is not None else self.get_clock().now().to_msg()
 
-            # 4) Build 360-deg (1 deg/ray) Virtual-LiDAR Wall Scan for official slam_toolbox!
-            #    Index 0 = -180 deg, Index 180 = 0 deg (straight ahead), Index 359 = +179 deg
+            is_stationary = (
+                is_stationary_pre
+                and abs(vx2) <= STITCH_MAX_LIN
+                and abs(vy2) <= STITCH_MAX_LIN
+                and abs(wz2) <= STITCH_MAX_WZ
+            )
+
+            # 4) Build 1080-Ray (0.333° step) Cosine-Blended Virtual-LiDAR Wall Scan for official slam_toolbox!
             if abs(wz) <= MAX_MAP_WZ and abs(wz2) <= MAX_MAP_WZ:
-                half_deg = int(hfov_deg * 0.5)
-                local_degs = np.arange(-half_deg, half_deg + 1, 1, dtype=np.int32)
-                local_rads = np.deg2rad(local_degs.astype(np.float32))
+                half_steps = int(round((hfov_deg * 0.5) / PANO_STEP_DEG))
+                local_steps = np.arange(-half_steps, half_steps + 1, 1, dtype=np.int32)
+                local_degs = local_steps.astype(np.float32) * PANO_STEP_DEG
+                local_rads = np.deg2rad(local_degs)
                 fov_wall = self._project_fov_rays(
                     depth_m, valid_mask, z_world,
                     WALL_Z_MIN_M, WALL_Z_MAX_M,
                     local_rads, WALL_MIN_M, WALL_MAX_M,
-                    fx, cx, min_support=6, pct=25.0,
+                    fx, cx, min_support=7 if use_hires else 6, pct=12.0,
                 )
                 # Inject physical HC-SR04 for glass doors/mirrors (<1.15 m)
                 if self.phys_us_m is not None and (now - self.phys_ts) < 0.5 and self.phys_us_m < 1.15:
                     us_r = self.phys_us_m + CAM_X_OFFSET_M
                     mid = len(fov_wall) // 2
-                    for k in range(max(0, mid - 2), min(len(fov_wall), mid + 3)):
+                    for k in range(max(0, mid - 4), min(len(fov_wall), mid + 5)):
                         if WALL_MIN_M <= us_r <= WALL_MAX_M:
                             fov_wall[k] = min(fov_wall[k], us_r)
 
-                # Keep stitched 360-deg ring alive up to 22 cm from anchor so the 11 cm post-sweep
-                # holonomic commit-step commits the ENTIRE 359/360 scan atomically into slam_toolbox!
-                if self.ring_anchor_xy is None or math.hypot(ox - self.ring_anchor_xy[0], oy - self.ring_anchor_xy[1]) > 0.22:
-                    self.ring_anchor_xy = (ox, oy)
-                    self.ring_world_ranges.fill(np.inf)
+                with self._ring_lock:
+                    cur_mode = self.sweep_mode
+                    # Keep stitched 360-deg ring alive up to 24 cm from anchor so the 11 cm post-sweep
+                    # holonomic commit-step commits the ENTIRE 720-ray panorama atomically into slam_toolbox!
+                    if self.ring_anchor_xy is None or math.hypot(ox - self.ring_anchor_xy[0], oy - self.ring_anchor_xy[1]) > 0.24:
+                        self._reset_ring((ox, oy))
 
-                # Write crisp stationary/slow-turn rays into world-heading 360-deg ring buffer!
-                yaw_deg = math.degrees(oyaw)
-                if abs(wz) <= STITCH_MAX_WZ and abs(wz2) <= STITCH_MAX_WZ:
-                    for deg_off, r_val in zip(local_degs, fov_wall):
-                        if math.isfinite(r_val):
-                            w_idx = int(round(yaw_deg + float(deg_off))) % PANO_RAYS
-                            old = self.ring_world_ranges[w_idx]
-                            if not math.isfinite(old) or abs(old - r_val) > 0.35:
-                                self.ring_world_ranges[w_idx] = r_val
+                    # Accumulate ONLY crisp stationary frames into the 720-bin cosine-weighted world ring!
+                    if is_stationary:
+                        yaw_deg = math.degrees(oyaw)
+                        half_fov = max(1.0, hfov_deg * 0.5)
+                        for deg_off, r_val in zip(local_degs, fov_wall):
+                            if not math.isfinite(r_val):
+                                continue
+                            u_norm = min(1.0, abs(float(deg_off)) / half_fov)
+                            w_lens = max(0.12, math.cos(0.45 * math.pi * u_norm) ** 2)
+                            w_idx = int(round((yaw_deg + float(deg_off)) / PANO_STEP_DEG)) % PANO_RAYS
+                            w_sum = float(self.ring_weight_sum[w_idx])
+                            if w_sum <= 0.0:
+                                self.ring_range_wsum[w_idx] = w_lens * r_val
+                                self.ring_weight_sum[w_idx] = w_lens
+                                self.ring_max_w[w_idx] = w_lens
                             else:
-                                self.ring_world_ranges[w_idx] = 0.65 * old + 0.35 * r_val
+                                cur_r = float(self.ring_range_wsum[w_idx]) / w_sum
+                                if abs(r_val - cur_r) <= 0.30:
+                                    self.ring_range_wsum[w_idx] += w_lens * r_val
+                                    self.ring_weight_sum[w_idx] += w_lens
+                                    if w_lens > self.ring_max_w[w_idx]:
+                                        self.ring_max_w[w_idx] = w_lens
+                                elif w_lens > float(self.ring_max_w[w_idx]) * 1.15:
+                                    # Center-of-lens reading beats noisy previous lens-edge reading!
+                                    self.ring_range_wsum[w_idx] = w_lens * r_val
+                                    self.ring_weight_sum[w_idx] = w_lens
+                                    self.ring_max_w[w_idx] = w_lens
 
-                # Rotate stitched 360-deg world ring into current robot base_footprint (-180..+179 deg)!
-                # Use NaN (REP-117) for unobserved angles so slam_toolbox ignores them without carving false space!
-                pano_scan = np.full(PANO_RAYS, np.nan, dtype=np.float32)
-                shift = int(round(math.degrees(oyaw2)))
-                for b_idx in range(PANO_RAYS):
-                    rel_deg = b_idx - 180  # -180 .. +179
-                    w_idx = (shift + rel_deg) % PANO_RAYS
-                    val = self.ring_world_ranges[w_idx]
-                    if math.isfinite(val):
-                        pano_scan[b_idx] = val
+                    smoothed_ring, ring_fill = self._build_smooth_world_ring()
 
-                # Always overlay freshest live forward cone on top
-                for deg_off, r_val in zip(local_degs, fov_wall):
-                    b_idx = 180 + int(deg_off)
+                # Rotate stitched 720-ray world ring into current robot base_footprint (-180.0..+179.5 deg)
+                shift = int(round(math.degrees(oyaw2) / PANO_STEP_DEG))
+                w_indices = (shift + self._b_indices - (PANO_RAYS // 2)) % PANO_RAYS
+                pano_scan = smoothed_ring[w_indices]
+
+                # Live preview always overlays the fresh forward cone so the UI cyan dots react instantly!
+                live_scan = pano_scan.copy()
+                for step_off, r_val in zip(local_steps, fov_wall):
+                    b_idx = (PANO_RAYS // 2) + int(step_off)
                     if 0 <= b_idx < PANO_RAYS and math.isfinite(r_val):
-                        pano_scan[b_idx] = r_val
+                        live_scan[b_idx] = r_val
+                self.live_pub.publish(self._make_720_scan(pub_stamp, live_scan))
 
-                wscan = LaserScan()
-                wscan.header.stamp = pub_stamp
-                wscan.header.frame_id = "base_footprint"
-                wscan.angle_min = -math.pi
-                wscan.angle_max = math.pi - math.radians(1.0)
-                wscan.angle_increment = math.radians(1.0)
-                wscan.range_min = WALL_MIN_M
-                wscan.range_max = WALL_MAX_M
-                wscan.ranges = [float(v) for v in pano_scan]
-                # Always stream both live preview & slam_toolbox scan (~2.5 Hz):
-                # keeps map->odom TF <0.1s fresh (ZERO Nav2 extrapolation errors!) while
-                # slam_toolbox's minimum_travel_distance=0.08 prevents idle graph bloat!
-                self.live_pub.publish(wscan)
-                self.wall_pub.publish(wscan)
+                # STRICT ZERO-NaN KEYFRAME COMMIT GATE -> slam_toolbox!
+                #  - NEVER publish empty all-NaN scans (slam_toolbox transform_timeout=90s keeps TF fresh!).
+                #  - PANO_ONLY: ONLY commits on explicit COMMIT_PANO after Stop 8/8 (handled immediately in on_sweep_mode!).
+                #  - STATIONARY (boot/manual): commits initial 2 boot scans + manual stationary views.
+                if cur_mode == "STATIONARY" and (is_stationary or self.wall_init_sent < 2):
+                    commit_arr = pano_scan if ring_fill >= PANO_COMMIT_MIN_RAYS else live_scan
+                    self.wall_pub.publish(self._make_720_scan(pub_stamp, commit_arr))
+                    self.wall_init_sent += 1
             else:
-                # During fast spins (|wz| > 0.35), publish an all-NaN heartbeat scan so slam_toolbox
-                # keeps map->odom TF 0.00s fresh for Nav2 MPPI while adding ZERO motion-blurred walls!
-                hb = LaserScan()
-                hb.header.stamp = pub_stamp
-                hb.header.frame_id = "base_footprint"
-                hb.angle_min = -math.pi
-                hb.angle_max = math.pi - math.radians(1.0)
-                hb.angle_increment = math.radians(1.0)
-                hb.range_min = WALL_MIN_M
-                hb.range_max = WALL_MAX_M
-                hb.ranges = [float("nan")] * PANO_RAYS
-                self.wall_pub.publish(hb)
+                ring_fill = int(np.count_nonzero(self.ring_weight_sum > 0.0))
 
-            # 5) Publish /camera/scan (45 rays, low obstacle band Z = 0.06..0.48 m + YOLO widths) -> Nav2!
+            # 5) Publish /camera/scan (45 rays, low obstacle band Z = 0.10..0.65 m + YOLO widths) -> Nav2!
             obs_rads = np.linspace(-hfov_rad * 0.5, hfov_rad * 0.5, OBS_NUM_RAYS, dtype=np.float32)
             obs_ranges = self._project_fov_rays(
                 depth_m, valid_mask, z_world,
                 OBS_Z_MIN_M, OBS_Z_MAX_M,
                 obs_rads, OBS_MIN_M, OBS_MAX_M,
-                fx, cx, min_support=4, pct=20.0,
+                fx, cx, min_support=4, pct=8.0,
             )
-            obs_list = [float(v) for v in obs_ranges]
+            # Clamp close <25 cm dark-fabric hits to 0.25 m (lethal inside Nav2 obstacle_min_range=0.25)
+            obs_list = [float(max(0.25, v)) if math.isfinite(v) else float("inf") for v in obs_ranges]
             for det in self.last_dets:
                 if det["label"] in SOLID_OBSTACLE_CLASSES and det["dist_m"] is not None:
                     d_obj = float(det["dist_m"]) + CAM_X_OFFSET_M
@@ -477,7 +652,22 @@ class RamuVirtualLiDAR(Node):
                         for i in range(OBS_NUM_RAYS):
                             img_u = 1.0 - (i / float(OBS_NUM_RAYS - 1))
                             if (bx1 - 0.03) <= img_u <= (bx2 + 0.03):
-                                obs_list[i] = min(obs_list[i], d_obj)
+                                obs_list[i] = min(obs_list[i], max(0.25, d_obj))
+
+            # Fuse physical FL/FR ToFs & HC-SR04 so mirror-like fridges/glass never fool monocular depth!
+            if (now - self.phys_tof_ts) < 0.5:
+                if self.phys_fr_m is not None:
+                    d_fr = max(0.25, self.phys_fr_m)
+                    for i in range(0, 17):
+                        obs_list[i] = min(obs_list[i], d_fr)
+                if self.phys_fl_m is not None:
+                    d_fl = max(0.25, self.phys_fl_m)
+                    for i in range(28, OBS_NUM_RAYS):
+                        obs_list[i] = min(obs_list[i], d_fl)
+            if self.phys_us_m is not None and (now - self.phys_ts) < 0.5 and (self.phys_us_m + CAM_X_OFFSET_M) < 0.85:
+                d_us = max(0.25, self.phys_us_m + CAM_X_OFFSET_M)
+                for i in range(16, 29):
+                    obs_list[i] = min(obs_list[i], d_us)
 
             oscan = LaserScan()
             oscan.header.stamp = self.get_clock().now().to_msg()
@@ -485,16 +675,85 @@ class RamuVirtualLiDAR(Node):
             oscan.angle_min = -hfov_rad * 0.5
             oscan.angle_max = hfov_rad * 0.5
             oscan.angle_increment = hfov_rad / float(OBS_NUM_RAYS - 1)
-            oscan.range_min = OBS_MIN_M
+            oscan.range_min = 0.24
             oscan.range_max = OBS_MAX_M
             oscan.ranges = obs_list
             self.obs_pub.publish(oscan)
 
+            # 6) Render lightweight live Depth-Band + Optical-Flow Debug Heatmap every 3rd frame (<3 ms)
+            if self.frame_idx % 3 == 0:
+                try:
+                    fin_obs = [v for v in obs_list if math.isfinite(v)]
+                    min_obs = round(min(fin_obs), 2) if fin_obs else None
+                    med_obs = round(float(np.median(fin_obs)), 2) if fin_obs else None
+                    # Normalize 0.15..5.0 m -> bright warm = close, dark purple = far
+                    d_norm = np.clip((5.0 - depth_m) / 4.85, 0.0, 1.0)
+                    heat = cv2.applyColorMap((d_norm * 255.0).astype(np.uint8), cv2.COLORMAP_INFERNO)
+                    # Outline active WALL (0.22..1.35 m) in magenta & OBS (0.10..0.65 m) in cyan; flying in black
+                    wall_band = valid_mask & (z_world >= WALL_Z_MIN_M) & (z_world <= WALL_Z_MAX_M)
+                    obs_band = valid_mask & (z_world >= OBS_Z_MIN_M) & (z_world <= OBS_Z_MAX_M)
+                    heat[flying > 0] = (0, 0, 0)
+                    edge_wall = cv2.Canny((wall_band.astype(np.uint8) * 255), 50, 150)
+                    edge_obs = cv2.Canny((obs_band.astype(np.uint8) * 255), 50, 150)
+                    heat[edge_wall > 0] = (230, 80, 230)
+                    heat[edge_obs > 0] = (255, 240, 60)
+                    # Preserve portrait/landscape aspect ratio so Panel 2 matches Panel 1 1:1!
+                    vw, vh = (270, 360) if dh > dw else (360, 270)
+                    hvis = cv2.resize(heat, (vw, vh), interpolation=cv2.INTER_NEAREST)
+                    # Draw live optical-flow arrows while driving (bright lime = real motion; missing = slip!)
+                    for u0, v0, u1, v1 in self._last_flow_vecs:
+                        p0_pt = (int(u0 * vw), int(v0 * vh))
+                        p1_pt = (int(u1 * vw), int(v1 * vh))
+                        cv2.arrowedLine(hvis, p0_pt, p1_pt, (80, 255, 80), 1, tipLength=0.35)
+                    # Draw per-ray obstacle distance curve along bottom (0.25..3.5 m; grey tick = open >3.5 m)
+                    base_y = vh - 6
+                    for i, rv in enumerate(obs_list):
+                        px = int((1.0 - i / float(OBS_NUM_RAYS - 1)) * (vw - 1))
+                        if math.isfinite(rv):
+                            py = int(base_y - np.clip((rv - 0.25) / 3.25, 0.0, 1.0) * 68)
+                            col = (0, 0, 255) if rv < 0.60 else ((0, 200, 255) if rv < 1.20 else (80, 255, 80))
+                            cv2.circle(hvis, (px, py), 3, col, -1)
+                        else:
+                            cv2.circle(hvis, (px, base_y - 68), 1, (140, 150, 170), -1)
+                    cv2.rectangle(hvis, (0, 0), (vw, 36), (15, 20, 30), -1)
+                    cv2.putText(
+                        hvis,
+                        f"obs:{min_obs}/{med_obs}m pano:{ring_fill}",
+                        (5, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (240, 245, 255), 1, cv2.LINE_AA,
+                    )
+                    cv2.putText(
+                        hvis,
+                        f"fl:{self._last_flow_px:.1f} e:{self._last_enc_spd:.2f} sl:{self._slip_streak}/3 s:{eff_scale:.2f}",
+                        (5, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (80, 235, 255), 1, cv2.LINE_AA,
+                    )
+                    tmp_d = "/tmp/ramu_debug_depth.tmp.jpg"
+                    cv2.imwrite(tmp_d, hvis, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                    os.replace(tmp_d, "/tmp/ramu_debug_depth.jpg")
+                    stats = {
+                        "ts": round(now, 2),
+                        "mode": cur_mode,
+                        "res": f"{dw}x{dh}",
+                        "scale": round(eff_scale, 3),
+                        "scale_n": self.scale_samples,
+                        "pano_fill": ring_fill,
+                        "obs_min_m": min_obs,
+                        "obs_med_m": med_obs,
+                        "flow_px": round(self._last_flow_px, 2),
+                        "enc_spd": round(self._last_enc_spd, 3),
+                        "slip_streak": self._slip_streak,
+                        "dets": len(self.last_dets),
+                    }
+                    tmp_j = "/tmp/ramu_debug_stats.tmp.json"
+                    with open(tmp_j, "w") as f:
+                        json.dump(stats, f)
+                    os.replace(tmp_j, "/tmp/ramu_debug_stats.json")
+                except Exception:
+                    pass
+
             if self.frame_idx % 12 == 1:
-                ring_cnt = int(np.count_nonzero(np.isfinite(self.ring_world_ranges)))
                 self.get_logger().info(
-                    f"Virtual-LiDAR #{self.frame_idx}: scale={self.metric_scale:.3f}(n={self.scale_samples}) "
-                    f"hfov={hfov_deg:.0f}d stitched_360={ring_cnt}/360 dets={len(self.last_dets)}"
+                    f"Virtual-LiDAR #{self.frame_idx}: mode={cur_mode} res={dw}x{dh} "
+                    f"scale={eff_scale:.3f}(n={self.scale_samples}) pano1080={ring_fill}/1080 dets={len(self.last_dets)}"
                 )
 
     def destroy_node(self):

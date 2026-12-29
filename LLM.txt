@@ -1,8 +1,10 @@
 # Ramu — Autonomous Dual-Arm Mobile Fetch Robot (LLM Master Context & Ordered BOM)
 
 > **Purpose:** Single source of truth for any AI assistant or engineer resuming work on **Ramu**.
-> **Last Updated:** 2026-12-25
-> **Current Status:** **MILESTONE — Closed-loop 50 Hz PID + Odometry + `MPU-6050` IMU + Gyro Yaw-Hold + Live ROS 2 Humble Hardware Bridge (`adi@192.168.1.21`) ALL VERIFIED!** (2026-12-25 00:35 IST).
+> **Last Updated:** 2026-12-29 (22:35 IST)
+> **Current Status:** **Runs #7–#23 Complete — Monotone Yaw Drift, Kitchen Loop & Bumper Pinning ALL FIXED; Battery Charging for Run #23 (4/4-Room Verification)!**
+> - **Latest Verified Run (#22, 2026-12-29 22:09 IST):** `map -> odom` yaw converged dead-flat across **5 CW `1080`-ray scans (`6.5` revolutions, `-40.84 rad`)**: **`-0.7° → +1.0° → +8.2° → +0.9° → +6.9°`** (zero monotone drift!). **`0`** outside-the-wall Nav2 paths (`track_unknown_space: True`), **`0`** kitchen stall loops (`25 s`/`65 s` watchdog), **`0`** bumper wall-pin loops, **`0`** human pushes, **`~5 × 8 m`** straight 90° floor plan with **`ArUco ID 0` (`DOCK`)** auto-pinned at `(1.66, -0.50)`.
+> - **Ready for Next Session (Already Deployed):** `goal_abort_counts` distance-independent frontier blacklist deployed in `ramu_mapper_nav_node.py` (fixes Run #22's `6×` abort repeat on `(-2.80, 1.63)`). Battery BMS tripped at `7.34V` ghost reading at the start of Run #23 and is now **charging cleanly via direct yellow `XT60` on the `14.5V 5A` LiFePO4 charger** (`MAINS ON` Green + `BAT. CHARGING` Red lit; auto-cuts off at `BAT. FULL` Green in `~3.5–4 h`, or `45–60 min` for Run #23). All 2026-12-29 code edits are deployed to Ubuntu/ESP32 and **pending Git commit/push** (never commit `secrets.h`).
 > - **Firmware (`firmware/ramu_stage1_nav/ramu_stage1_nav.ino`, live on `192.168.1.24` via `ArduinoOTA`):** 50 Hz closed-loop PI + feedforward velocity control, `MPU-6050` gyro-Z (120 ms wake-up + 100-sample bias cal = `0.00°` stationary drift, `+90°` CCW sign verified), 50 Hz Gyro Yaw-Hold (`KP_YAW = 2.6`), 350 ms UDP watchdog, Web UI (`http://192.168.1.24/`), and ROS 2 UDP bridge (`:3334` telemetry, `:3335` `/cmd_vel`).
 > - **Floor Test Results (verified 2026-12-24/25):** `FWD` (`0.22 m/s × 3.6 s` = `0.792 m` cmd) → **`x = +0.800 m` (`1.0%` err), `y = 0.008 m`, `yaw = -0.87°`**; `LEFT` (`0.22 m/s × 1.8 s` = `0.396 m` cmd) → **`y = +0.399 m` (`0.7%` err), `yaw = -7.24°`**. Calibrated physical motor/encoder signs: `MOTOR_SIGN = {-1, -1, +1}`, `ENC_SIGN = {+1, +1, -1}`, `vy` negated (`-0.5, -0.5, +1.0`), `wz` positive (`+R`).
 > - **ROS 2 Headless Server (`adi@192.168.1.21`, hostname `adimanav`):** `ros2_ws/src/ramu_sim/scripts/ramu_hw_bridge.py` deployed and running as always-on `ramu-bridge.service` (`systemd`, `0 users` auto-boot verified); live `/odom`, `/imu/data`, and `odom → base_footprint` TF verified in ROS 2 Humble; lid-close & idle suspend permanently disabled (`HandleLidSwitchExternalPower=ignore` + sleep targets masked).
@@ -247,6 +249,83 @@ All 21 STLs live in `cad/stl_stage1/` (verified `0` structural collisions, `>= 4
      2. Print the **short `40×40 mm` bolted Landscape phone plug** for `PETG_Mast_BaseSaddle` (`M6×50` lock) to widen camera FOV from `56° → 72–115°` and remove double-sided tape.
      3. Phase B: Enable **OnePlus Nord Google ARCore 6-DoF VIO** + **ARCore-vs-Encoder Stall Guard** + ESP32 motor-stall cutoff.
      4. Assemble Wall Dock once `M6` threaded rods & hex nuts arrive (`2026-12-26`) and test end-to-end ArUco 180° Auto-Docking.
-6. **Hardware & Service Polish:**
-   - Monitor **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper (read `323–2000 mm` cleanly during run, briefly dipped to `0/41` earlier).
+6. **Upgrade A Live Breakthrough — Rear-Safe Polygon Nav2, `1080`-Ray `COMMIT_PANO` Zero-`NaN` SLAM & Dual-Phone 3rd-Person Telemetry (2026-12-29 14:15–15:38 IST — VERIFIED LIVE!):**
+   - **Rear-Geometry Protection (Zero Rear Sensors, Zero Blind Reverses):**
+     - Replaced `robot_radius: 0.20` with Ramu's exact 8-point `54×48 cm` chamfered octagon footprint (`[[0.27, 0.16], [0.16, 0.24], [-0.06, 0.24], [-0.27, 0.19], [-0.27, -0.19], [-0.06, -0.24], [0.16, -0.24], [0.27, -0.16]]`) in BOTH `local_costmap` and `global_costmap` (`footprint_padding: 0.0`).
+     - Added **`static_layer`** (`map_subscribe_transient_local: True`, `subscribe_to_updates: True`) to `local_costmap` so mapped tables/walls behind Ramu are never forgotten; enabled `ObstaclesCritic.consider_footprint: True`, `PreferForwardCritic` weight `14.0`, `vx_min: -0.02`, and `global_costmap` `inflation_radius: 0.55` (`cost_scaling_factor: 3.0`) for wide center-of-hallway routing + `allow_unknown: False`.
+     - Replaced Nav2's default blind `<BackUp>` recovery with custom forward-only Behavior Tree `ros2_ws/src/ramu_sim/config/ramu_bt_no_blind_backup.xml` (costmap clear + footprint-checked `<Spin>` + `<Wait>`) plus **3-way sensor-guarded holonomic escape** (`fwd / left / right >= 0.65 m` verified clear) in `ramu_mapper_nav_node.py`.
+   - **LiDAR-Like Continuous Straight Walls (`1080`-Ray `0.33°` Keyframe Panoramas + Zero-`NaN` `20 Hz` `/pose` TF):**
+     - Upgraded `/virtual_lidar/wall_scan` to **`1080` rays (`0.333°` step — `3.2 cm` spacing even at `5.5 m`)**, cosine center-weighted overlap seam blending, conservative `<= 16 cm` micro-gap interpolation, and `WALL_MIN_M = 0.42 m` (never paints static pixels inside Ramu's `33 cm` turning circle).
+     - Eliminated `slam_toolbox` empty-`NaN`-node `22°` drift by setting `slam_toolbox.transform_publish_period: 0.0` (Ceres scan matching, loop closure, `/map`, `/pose` stay 100% active), broadcasting exact `SE(2)` `map -> odom` at `20 Hz` from `/pose` inside `ramu_mapper_nav_node.py`, and committing **ONLY complete `1080/1080` panoramas** via explicit **`COMMIT_PANO`** right after Stop `8/8` (zero all-`NaN` scans, zero TF warnings, Nav2 activates in 3 s flat!).
+     - Added **Architectural Manhattan Wall Regularizer** (`regularize_walls` in `ramu_mapper_nav_node.py`) running `HoughLinesP` (`maxLineGap=3` = `15 cm`) before despeckling + moiré-free solid white floor + live **8-point green polygon + amber rear-tail** overlay.
+   - **Live Dual-Phone Observer Streaming, Chair-Overhang Fix & Autonomous Self-Debug Suite (Run #6 Verified!):**
+     - Added zero-CPU **3rd-Person Observer Camera** (`https://192.168.1.21:8443/obs` → `/obs.jpg` & `/obs.mjpg`) to `ramu_phone_camera_node.py`; verified iPhone running onboard main vision at **`43–45 FPS`** while OnePlus Nord charged as 3rd-person observer at **`7.3 FPS`**.
+     - Fixed hollow plastic chair overhang (`pct=8.0%` on `OBS_Z = 0.10–0.65 m`, `pct=12.0%` on `WALL_Z = 0.22–1.35 m`) + added OpenCV sparse LK **Optical-Flow Wheel-Slip Detector** (`/ramu/wheel_slip`, `enc_speed >= 0.06 m/s`, canopy-wire ROI crop `gray[10:98, :]` + sideways holonomic escape reflex).
+     - **Verified Live (`Run #6`):** Completed **4 consecutive `1080`-ray `COMMIT_PANO` sweeps** across **10+ m** of autonomous driving (TV room + `DOCK` + living room + chairs/sofa + kitchen doorway + long bedroom corridor) with **zero human pushes, zero chair hits, zero rear collisions (`bmp = 0`)**, saving a crisp **`149 × 267` (`7.45 m × 13.35 m`)** floor plan (`~/ramu_ws/maps/home_map.pgm`).
+     - Added **Dark-Sofa Close-Range Fix** (`OBS_MIN_M = 0.08`, `depth_m >= 0.05` clamped to `0.25 m` so dark charcoal sofa fabric `< 22 cm` never drops to `inf`), tightened **Corridor Gyro-Yaw Lock** (`angle_variance_penalty: 4.5`, `coarse_search_angle_offset: 0.07`, `minimum_angle_penalty: 0.95`), and built the **2×2 Live Engineering Debug Quad & Black-Box Flight Recorder** (`/debug`, `/debug_quad.jpg`, `/api/debug`, `/api/flight_log`, `/api/events`, `/event_quad.jpg` — FPV | aspect-true Depth-V2 Inferno Heatmap with `OBS` cyan + `WALL` magenta bands + optical-flow vectors + 45-ray obstacle curve | 3rd-Person Observer + 6-ToF/vel HUD | Live 1080-Ray Map).
+   - **Next Priority Milestone (Upgrade B — Hardware Mount, Auto-Dock & Multi-View Depth):**
+     1. Print the **short `40×40 mm` bolted Landscape phone plug** for `PETG_Mast_BaseSaddle` (`M6×50` lock) to widen camera FOV from `56° → 72–115°` and remove tape.
+     2. Assemble zero-volt Wall Dock (`M6` rods & hex nuts) and test end-to-end `ArUco ID 0` 180° Auto-Docking.
+     3. Optional: Benchmark `Depth Anything 3 (da3-small)` multi-view depth + OnePlus Nord Google ARCore 6-DoF VIO + ESP32 motor-stall cutoff.
+7. **Hardware & Service Polish:**
+   - Monitor **Front-Left `VL53L0X` (`Ch 1`, `FL`)** wire routing (tuck loose canopy jumper loops back from the left lens) and **Side-Right `VL53L0X` (`Ch 4`, `SR`)** jumper.
    - Add `ramu-camera.service`, `ramu-ai-vision.service`, `ramu-mapper.service`, `ramu-slam.service`, and `ramu-nav2.service` to `systemd` once tuning is locked.
+
+---
+
+## 7. Build Log — 2026-12-29 (Runs #7–#23: Autonomous 4-Room Mapping, Gyro Calibration & Self-Debug Workflow)
+
+### A. Today's Progress (Deployed & Live-Verified)
+1. **2×2 Live Engineering Debug Quad & In-RAM Black-Box Flight Recorder (`ramu_phone_camera_node.py`, `ramu_ai_vision_node.py`):**
+   - Live endpoints on `http://192.168.1.21:8080`: `/debug`, `/debug_quad.jpg` (`960×720`: FPV | aspect-true Depth-V2 Inferno heatmap with cyan `OBS` + magenta `WALL` bands + lime optical-flow arrows + 45-ray obstacle curve | 3rd-Person Observer + 6-ToF/vel HUD | Live `14×14 m` `1080`-ray map), `/api/debug`, `/api/flight_log?n=300`, `/api/events`, and `/event_quad.jpg?i=0`.
+   - Expanded Command Center viewport & click-to-navigate mapping from `10×10 m` → **`14×14 m`** (`VIEW_HALF_M = 7.0`, `VIEW_CELLS = 280`).
+2. **OTA-Hardened ESP32-S3 ToF & Ultrasonic Filter (`firmware/ramu_stage1_nav/ramu_stage1_nav.ino`):**
+   - Added `0 mm` I2C timeout rejection, 3-sample median filter (`tofHist[6][3]`), and 3-hit debounce (`tofNearHits >= 3`, `ultraNearHits >= 3`, ignoring `<= 20 mm` lens-crosstalk on horizontal ToFs `[0..3]`; mechanical NC bumper stays 0-latency instant).
+   - Compiled & **wirelessly OTA-flashed** to `192.168.1.24:3232` via `espota.py` (zero USB).
+3. **Physical ToF Mirror/Glass Clamp (`ramu_ai_vision_node.py`):**
+   - Fuses `FL` (`ranges[4]`), `FR` (`ranges[2]`), and `HC-SR04` (`ranges[3]`) `< 0.85 m` directly into `/camera/scan` left/center/right sectors so shiny stainless-steel fridges, glass doors, and glossy cabinets never fool monocular depth.
+   - Dark-sofa close-range fix (`OBS_MIN_M = 0.08`, `depth_m >= 0.05` clamped to `0.25 m`).
+4. **Audited Frontier Selector, Fast CW Sweeps & Bumper Recovery (`ramu_mapper_nav_node.py`):**
+   - Lowered `FRONTIER_SAFE_K = 13` (`30 cm` sweep-stop clearance), `FRONTIER_MAX_ABS_M = 15.0`, `1.0 m` unknown-space box-filter information gain (`GAIN_RADIUS_CELLS = 20`, `FRONTIER_MIN_GAIN = 40.0`), deleted blind `Corner-Peek` fallback.
+   - `12 cm` straight backoff → `180°` turn on `BUMPER_HIT` (**verified `6/6` = 100% clean unstick**).
+   - Added **`Sweep-on-Progress`** (`>= 1.25 m` from prior sweeps) inside `turn180_active` completion, fixed isolated-island BFS trap (`k_pass: 11×11 → 9×9`, snapping out of `< 80`-cell disconnected islands), and sped up 360° scans to `1` frame/stop (`21–31 s`).
+5. **Optical `360°` Gyro-Z Calibration & CW Sweeps (`ramu_stage1_nav.ino`, `ramu_slam_toolbox_live.yaml`, `ramu_mapper_nav_node.py`):**
+   - Calibrated **`GYRO_Z_SCALE = 1.0165f`** + moved `updateImu(dt)` ahead of `odomTh` integration (OTA-flashed in `17 s`).
+   - Verified paired `360°` CW spin (`gyro_10165_cw.jpg`): **`+1.28°` (`0.35%`) error** over `-365.23°`.
+   - Set `self.sweep_dir = -1` (CW sweeps) and tuned `slam_toolbox`: `coarse_search_angle_offset: 0.12` (`±6.9°`), `angle_variance_penalty: 2.5`, `minimum_angle_penalty: 0.80`.
+6. **Nav2 Unknown-Space Fix & Goal Watchdog (`ramu_nav2_mppi_params.yaml`, `ramu_mapper_nav_node.py`):**
+   - Enabled `global_costmap.track_unknown_space: True` (prevents `NavfnPlanner` from routing through walls/unknown space).
+   - Added **`25 s` stall / `65 s` max-goal watchdog** in `explore_tick()` (cancels, blacklists, and triggers `Sweep-on-Progress` if `>= 1.25 m` from prior sweeps).
+   - **Deployed for Run #23 (pending battery charge):** distance-independent per-frontier abort counter `self.goal_abort_counts` (blacklists after `2` aborts, or `3` for `gain >= 350`).
+
+### B. Challenges Faced & How We Overcame Them
+| # | Challenge | Root Cause | Fix / Result |
+|---:|---|---|---|
+| 1 | Phantom `FL` `13–24 mm` & `SR` `0 mm` E-stops | Dust/I2C timeout spikes on `VL53L0X` | OTA-flashed 0-rejection + 3-sample median + 3-hit debounce — eliminated! |
+| 2 | Shiny fridge / glass doors invisible to Depth-V2 | Monocular depth misled by specular reflections | Clamped `FL`/`FR`/`US < 0.85 m` into `/camera/scan` — verified live! |
+| 3 | Infinite hall/TV-room ping-ponging | Blind `Corner-Peek` fallback & `40 cm` `FRONTIER_SAFE_K` erasing 55% of frontiers | Deleted `Corner-Peek`, `FRONTIER_SAFE_K = 13`, `FRONTIER_MIN_GAIN = 40.0` |
+| 4 | Bumper wall-pin loops (Run #18) | No clean backoff before turning | `12 cm` backoff → `180°` turn (`6/6` = 100% clean unstick in Run #21!) |
+| 5 | Premature `EXPLORE_DONE` `3.85 s` after bump (Run #19) | `turn180_active` skipped `Sweep-on-Progress` + `k_pass = 11×11` pinched robot into tiny BFS island | Added `Sweep-on-Progress` to `turn180_active`, `k_pass = 9×9`, snap out of `< 80`-cell islands — verified on Run #21 boot! |
+| 6 | Monotone yaw drift (`+4.1°/scan` Run #19 → `+10.7°/scan` Run #20) | `slam_toolbox` `0.07 rad` cap hid `MPU-6050` gyro scale/offset error | Optical `360°` spin test (fixed `true_angle = sign*360 + err_deg` script bug that inflated `1.0165 → 1.0538`) → OTA **`GYRO_Z_SCALE = 1.0165f`** + **CW sweeps** (`0.35%` err) → Run #22 yaw converged **`-0.7° → +1.0° → +8.2° → +0.9° → +6.9°`** across 6.5 revs! |
+| 7 | `3.5 min` kitchen stall loop (Run #21) | `global_costmap.track_unknown_space: False` let Nav2 plan `447`-pt path through walls + `ClearGlobalCostmap` reset retries forever + no goal timeout | `track_unknown_space: True` + `25 s`/`65 s` watchdog — `0` stall loops & `0` outside-the-wall paths in Run #22! |
+| 8 | Distant frontier `(-2.80, 1.63)` aborted `6×` (Run #22) | Blacklist only ran when `dist < 1.35 m` | Added distance-independent `goal_abort_counts` (`2` aborts / `3` for `gain >= 350`) — deployed for Run #23! |
+| 9 | Run #23 dropped offline (`age_s: 75.5 s`, `0V` buck, `7.34V` multimeter) | `12.8V 18Ah` LiFePO4 BMS low-voltage cutoff tripped (`7.34V` = high-Z MOSFET ghost voltage) | Verified charger is **`14.5V 5A` with direct yellow `XT60`** — plugged straight into battery `XT60` (`MAINS ON` Green + `BAT. CHARGING` Red lit, BMS woke up cleanly, auto-cuts off at `BAT. FULL` Green). |
+
+### C. Approaches Changed Today
+- **Pre-Run Prediction → Post-Run Delta (`Δ`) Loop:** Adopted on every run so misses (e.g., Run #19's `+4.1°` vs `≤ 5°` yaw ceiling) immediately expose exact root causes instead of guessing.
+- **Evaluated & Ruled Out Apple `ml-depth-pro-2`:** Too heavy for Ubuntu `i5-8300H` CPU-only, and depth quality wasn't the bottleneck — keeping `Depth-Anything-V2-Metric-Indoor-Small` (`95 MB` FP32 ONNX) at zero extra BOM.
+- **Clean Origin-Lock Startup:** Always send UDP `Z` (Zero Odometry) + `G 1` (`Guard: ON`) to `192.168.1.24:3335` **before** running `bash ~/ramu_ws/clean_explore_start.sh` (because Humble `slam_toolbox 2.6.10` `/reset` does not clear old pose graphs).
+- **Reliable Explore Trigger:** Publish with `ros2 topic pub -r 2 --times 3 /ramu/nav_cmd ...` (single `--once` occasionally missed DDS discovery).
+- **Direct `XT60` Charging:** Confirmed user's `14.5V 5A` charger has a direct yellow `XT60` plug (common-port BMS wakes & charges cleanly through `XT60` — safer & cooler at `5A` than the `5.5×2.1 mm` barrel jack).
+- **CW Sweeps Over Alternating:** Paired diagnostic found `CCW` had `+10.65°` same-sign motor-ON bias vs `CW` `+1.28°` (`0.35%`) error, so alternating sweeps would have *added* error rather than cancelling it — locked CW-only for immediate accuracy.
+- **Goal Gate Unchanged:** Do **NOT** move on to Auto-Docking or Localization Mode until one fully autonomous run maps **all 4 rooms (`Hall + Kitchen + Bedroom 1 + Bedroom 2`)** with `0` human pushes.
+
+### D. Remaining Challenges & Exact Next Steps
+1. **Run #23 (Full 4-Room Verification — Ready Immediately After Charging):**
+   - Wait until `BAT. FULL` (Green) (`~3.5–4 h`) or `45–60 min` partial charge (`~25%`). Unplug wall AC first, then `XT60`, verify `~13.3V–14.3V`, reconnect to Ramu.
+   - Zero odom (`Z`) → `G 1` → `bash ~/ramu_ws/clean_explore_start.sh` → publish `{"cmd":"explore"}` (`--times 3`) → monitor via `/debug_quad.jpg` & `/tmp/ramu_map.log` until `4/4` rooms mapped with `0` human pushes.
+2. **Stale-Telemetry Guard for Optical-Flow `WHEEL_SLIP`:** Add `age_s < 1.0 s` check in `ramu_ai_vision_node.py` (or `ramu_mapper_nav_node.py`) so an ESP32 disconnect/brownout stops falsely firing `WHEEL_SLIP` on frozen `enc_spd`.
+3. **Investigate CCW Motor-ON Gyro Offset (Optional Polish):** Later log raw `MPU-6050` `gz` at `20 Hz` during CCW vs CW spins to eliminate the `+10.65°` CCW offset if alternating sweeps are ever desired.
+4. **Live Battery Voltage Telemetry (`INA219` + `20A 75mV` Shunt):** Wire onto `TCA9548A Ch 7` (desolder stock `R100`) so the dashboard shows live voltage & triggers auto-dock around `12.2V` long before BMS trips.
+5. **Commit & Push Locked Baseline to Git:** All 2026-12-29 changes across `ramu_stage1_nav.ino`, `ramu_ai_vision_node.py`, `ramu_mapper_nav_node.py`, `ramu_phone_camera_node.py`, `ramu_nav2_mppi_params.yaml`, `ramu_slam_toolbox_live.yaml`, `ramu_bt_no_blind_backup.xml`, and `LLM.txt` are not yet committed (never commit `secrets.h`).
+6. **After 4/4-Room Scan Passes:** Permanent Map Persistence (`Localization Mode`), bolted `40×40 mm` Landscape phone plug (`M6×50`), and Wall Dock + `ArUco ID 0` Auto-Docking.

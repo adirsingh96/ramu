@@ -13,6 +13,7 @@ Publishes to ROS 2 Humble (when rclpy is available):
   - /dock/aruco_pose     (geometry_msgs/PoseStamped, DICT_4X4_50 ID 0, 45 mm)
 """
 
+import collections
 import json
 import math
 import os
@@ -111,6 +112,19 @@ class CameraVisionState:
         self.last_ai_dets = []
         self.last_ai_ts = 0.0
         self._last_vision_ts = 0.0
+        # 3rd-Person Observer Camera (iPhone Safari -> https://192.168.1.21:8443/obs)
+        self.latest_obs_jpg = None
+        self.obs_ts = 0.0
+        self.obs_frames = 0
+        self.obs_fps = 0.0
+        self._obs_fps_ts = time.time()
+        self._obs_fps_cnt = 0
+        self.obs_event = threading.Condition(self.lock)
+        # In-RAM Black-Box Flight Recorder (last 5 min @ 1 Hz + last 6 anomaly 2x2 quad snapshots!)
+        self.flight_log = collections.deque(maxlen=300)
+        self.event_snaps = collections.deque(maxlen=6)
+        self._last_event_ts = 0.0
+        self._last_idle_log_ts = 0.0
 
         # OpenCV 4.5.x & 4.7+ compatible ArUco detector (DICT_4X4_50)
         if hasattr(cv2.aruco, "getPredefinedDictionary"):
@@ -130,6 +144,137 @@ class CameraVisionState:
         # Background vision thread: runs OpenCV ArUco + ROS 2 publish without blocking FPV stream!
         self._worker = threading.Thread(target=self._vision_loop, daemon=True)
         self._worker.start()
+        self._recorder = threading.Thread(target=self._flight_recorder_loop, daemon=True)
+        self._recorder.start()
+
+    def _read_ai_stats(self) -> dict:
+        try:
+            with open("/tmp/ramu_debug_stats.json", "r") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def render_debug_quad(self) -> bytes:
+        """On-demand 960x720 2x2 Engineering Quad (FPV | Depth Heatmap | 3rd-Person + HUD | Live Map)."""
+        def _fit_panel(img_bgr, title, tw=480, th=360):
+            panel = np.full((th, tw, 3), (18, 24, 38), dtype=np.uint8)
+            if img_bgr is not None and img_bgr.size > 0:
+                ih, iw = img_bgr.shape[:2]
+                sc = min(tw / float(iw), (th - 26) / float(ih))
+                nw, nh = max(1, int(iw * sc)), max(1, int(ih * sc))
+                rs = cv2.resize(img_bgr, (nw, nh), interpolation=cv2.INTER_AREA)
+                ox, oy = (tw - nw) // 2, 26 + ((th - 26) - nh) // 2
+                panel[oy:oy + nh, ox:ox + nw] = rs
+            cv2.rectangle(panel, (0, 0), (tw, 26), (12, 18, 30), -1)
+            cv2.putText(panel, title, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (248, 189, 56), 1, cv2.LINE_AA)
+            return panel
+
+        with self.lock:
+            fpv_bytes = self.latest_stream_jpg
+            obs_bytes = self.latest_obs_jpg
+            fpv_fps = self.fps
+            obs_fps = self.obs_fps
+        fpv_img = cv2.imdecode(np.frombuffer(fpv_bytes, dtype=np.uint8), cv2.IMREAD_COLOR) if fpv_bytes else None
+        obs_img = cv2.imdecode(np.frombuffer(obs_bytes, dtype=np.uint8), cv2.IMREAD_COLOR) if obs_bytes else None
+        dep_img = cv2.imread("/tmp/ramu_debug_depth.jpg") if os.path.exists("/tmp/ramu_debug_depth.jpg") else None
+        map_img = cv2.imread("/tmp/ramu_live_map.png") if os.path.exists("/tmp/ramu_live_map.png") else None
+
+        telem = self.ros_node.get_robot_telemetry() if self.ros_node is not None else {}
+        ai_st = self._read_ai_stats()
+        tof = list(telem.get("tof") or [-1, -1, -1, -1, -1, -1])
+        while len(tof) < 6:
+            tof.append(-1)
+        nav_st = (telem.get("nav") or {}).get("nav_state", "IDLE")
+        us_v = float(telem.get("us")) if telem.get("us") is not None else -1.0
+        vx_v = float(telem.get("vx") or 0.0)
+        vy_v = float(telem.get("vy") or 0.0)
+        wz_v = float(telem.get("wz") or 0.0)
+        px_v = float(telem.get("x") or 0.0)
+        py_v = float(telem.get("y") or 0.0)
+        yaw_deg = math.degrees(float(telem.get("th") or 0.0)) % 360.0
+
+        p1 = _fit_panel(fpv_img, f"1. FPV ({fpv_fps:.1f} FPS) | {telem.get('st','-')} | yaw:{yaw_deg:.0f}deg")
+        p2 = _fit_panel(dep_img, f"2. DEPTH-V2 + OBS/WALL ({ai_st.get('mode','-')}) | s:{ai_st.get('scale','-')}")
+        p3 = _fit_panel(obs_img, f"3. 3RD-PERSON ({obs_fps:.1f} FPS) | bmp:{telem.get('bmp',0)} us:{us_v:.0f}cm")
+        cv2.rectangle(p3, (0, 336), (480, 360), (10, 15, 25), -1)
+        cv2.putText(
+            p3,
+            f"FL:{tof[0]} FR:{tof[1]} SL:{tof[2]} SR:{tof[3]} CL:{tof[4]} CR:{tof[5]} | v=({vx_v:.2f},{vy_v:.2f},{wz_v:.2f})",
+            (6, 353), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (183, 231, 110), 1, cv2.LINE_AA,
+        )
+        p4 = _fit_panel(map_img, f"4. 1080-MAP | {nav_st} | ({px_v:.2f},{py_v:.2f}) | {ai_st.get('pano_fill',0)}")
+        quad = np.vstack([np.hstack([p1, p2]), np.hstack([p3, p4])])
+        ok, enc = cv2.imencode(".jpg", quad, [int(cv2.IMWRITE_JPEG_QUALITY), 84])
+        return enc.tobytes() if ok else b""
+
+    def _flight_recorder_loop(self):
+        """Lightweight 1 Hz in-RAM flight log + automatic black-box incident quad capture."""
+        while True:
+            time.sleep(1.0)
+            try:
+                telem = self.ros_node.get_robot_telemetry() if self.ros_node is not None else {}
+                if not telem or telem.get("x") is None:
+                    continue
+                now = time.time()
+                ai_st = self._read_ai_stats()
+                nav_st = (telem.get("nav") or {}).get("nav_state", "IDLE")
+                st_str = str(telem.get("st") or "")
+                vx = float(telem.get("vx") or 0.0)
+                vy = float(telem.get("vy") or 0.0)
+                wz = float(telem.get("wz") or 0.0)
+                bmp = int(telem.get("bmp") or 0)
+                slip = int(ai_st.get("slip_streak") or 0)
+                moving = (abs(vx) > 0.01 or abs(vy) > 0.01 or abs(wz) > 0.03)
+                active_nav = nav_st not in ("IDLE", "SLAM_READY", "GOAL_REACHED", "EXPLORE_DONE")
+
+                reason = None
+                if bmp:
+                    reason = "BUMPER_HIT"
+                elif slip >= 2:
+                    reason = f"WHEEL_SLIP({slip}/3)"
+                elif any(k in st_str for k in ("OBST", "CLIFF", "BUMPER", "STALL")):
+                    reason = st_str
+                elif any(k in nav_st for k in ("ESCAPE", "STUCK", "RECOVERY", "SLIP", "FAIL")):
+                    reason = f"NAV_{nav_st}"
+
+                if moving or active_nav or reason or (now - self._last_idle_log_ts >= 5.0):
+                    if not (moving or active_nav or reason):
+                        self._last_idle_log_ts = now
+                    rec = {
+                        "t": round(now, 1),
+                        "st": st_str,
+                        "nav": nav_st,
+                        "x": round(float(telem.get("x") or 0.0), 3),
+                        "y": round(float(telem.get("y") or 0.0), 3),
+                        "yaw": round(math.degrees(float(telem.get("th") or 0.0)) % 360.0, 1),
+                        "v": [round(vx, 2), round(vy, 2), round(wz, 2)],
+                        "bmp": bmp,
+                        "us": telem.get("us"),
+                        "tof": telem.get("tof"),
+                        "obs_min": ai_st.get("obs_min_m"),
+                        "flow": ai_st.get("flow_px"),
+                        "enc_spd": ai_st.get("enc_spd"),
+                        "slip": slip,
+                        "pano": ai_st.get("pano_fill"),
+                        "reason": reason,
+                    }
+                    with self.lock:
+                        self.flight_log.append(rec)
+
+                if reason and (now - self._last_event_ts) >= 5.0:
+                    self._last_event_ts = now
+                    jpg = self.render_debug_quad()
+                    if jpg:
+                        with self.lock:
+                            self.event_snaps.appendleft({
+                                "ts": round(now, 1),
+                                "reason": reason,
+                                "pose": [rec["x"], rec["y"], rec["yaw"]],
+                                "nav": nav_st,
+                                "jpg": jpg,
+                            })
+            except Exception:
+                pass
 
     def _detect_markers(self, gray):
         if self.use_new_detector:
@@ -152,6 +297,31 @@ class CameraVisionState:
             rvecs.append(rvec)
             tvecs.append(tvec)
         return rvecs, tvecs
+
+    def ingest_obs_jpeg(self, jpg_bytes: bytes) -> dict:
+        """Zero-CPU 3rd-person observer feed (iPhone Safari) — never touches ROS depth pipeline."""
+        now = time.time()
+        with self.lock:
+            self.latest_obs_jpg = jpg_bytes
+            self.obs_ts = now
+            self.obs_frames += 1
+            self._obs_fps_cnt += 1
+            dt = now - self._obs_fps_ts
+            if dt >= 1.0:
+                self.obs_fps = self._obs_fps_cnt / dt
+                self._obs_fps_cnt = 0
+                self._obs_fps_ts = now
+            self.obs_event.notify_all()
+            fps = round(self.obs_fps, 1)
+            cnt = self.obs_frames
+        try:
+            tmp = "/tmp/ramu_obs_latest.tmp.jpg"
+            with open(tmp, "wb") as f:
+                f.write(jpg_bytes)
+            os.replace(tmp, "/tmp/ramu_obs_latest.jpg")
+        except Exception:
+            pass
+        return {"ok": True, "fps": fps, "frames": cnt}
 
     def ingest_jpeg(self, jpg_bytes: bytes) -> dict:
         """Zero-latency path: immediately forward raw JPEG to MJPEG viewers and queue latest for ArUco."""
@@ -702,13 +872,14 @@ CONTROL_HTML = """<!DOCTYPE html>
   <div class="card" style="margin-top:2px;">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
       <div>
-        <span style="font-weight:700;font-size:14px;color:#38bdf8;">🗺️ Live 2D Home Map (10m × 10m · Click Anywhere for Autonomous Nav!)</span>
+        <span style="font-weight:700;font-size:14px;color:#38bdf8;">🗺️ Live 2D Home Map (14m × 14m · Click Anywhere for Autonomous Nav!)</span>
         <span id="navBadge" class="pill ok" style="margin-left:8px;">IDLE</span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="util" style="background:#0d9488;" onclick="navCmd({cmd:'scan360'})">🔄 360° Scan</button>
         <button class="util" style="background:#7c3aed;" onclick="navCmd({cmd:'explore'})">🧭 Auto-Explore</button>
         <button class="util" style="background:#0284c7;" onclick="navCmd({cmd:'save'})">💾 Save Map</button>
+        <button class="util" style="background:#334155;" onclick="window.open('/debug','_blank')">🔬 Debug Quad</button>
         <button class="util" onclick="navCmd({cmd:'clear'})">🧹 Clear Map</button>
         <button class="util" style="background:#b91c1c;" onclick="navCmd({cmd:'stop'});cmd('S');">⏹ Cancel Nav</button>
       </div>
@@ -717,11 +888,11 @@ CONTROL_HTML = """<!DOCTYPE html>
       <img id="mapImg" src="/map.png" onclick="clickMap(event)" title="Click anywhere on the map to navigate autonomously!"
            style="width:360px;max-width:100%;aspect-ratio:1/1;border-radius:10px;border:1px solid #334155;cursor:crosshair;background:#162032;" />
       <div class="mono" style="flex:1;min-width:220px;color:#cbd5e1;font-size:12px;">
-        <div style="font-weight:700;color:#f1f5f9;margin-bottom:4px;">Legend (Virtual-LiDAR + Official slam_toolbox + Nav2 MPPI):</div>
-        <div>⬜ <b>White</b> = Explored Free Floor</div>
-        <div>🟥 <b>Red</b> = Straight Walls (Depth-Anything-V2 Metric + slam_toolbox Ceres!)</div>
-        <div>🔵 <b>Cyan Dots</b> = Live 120-Ray 3D Virtual-LiDAR Hits (0.22–1.35 m height)</div>
-        <div>🟢 <b>Green Circle + Arrow</b> = Ramu (51 cm footprint, SLAM-locked pose)</div>
+        <div style="font-weight:700;color:#f1f5f9;margin-bottom:4px;">Legend (Upgrade A · 1080-Ray Panorama + Rear-Safe Nav2 MPPI):</div>
+        <div>⬜ <b>White</b> = Explored Free Floor (pale tint = 25 cm safety buffer)</div>
+        <div>🟥 <b>Red</b> = Continuous Straight Walls (1080-Ray 0.33° Panoramas + Manhattan Snap)</div>
+        <div>🔵 <b>Cyan Dots</b> = Live 1080-Ray 3D Virtual-LiDAR Hits (0.22–1.35 m height)</div>
+        <div>🟢 <b>Green Polygon + Amber Tail</b> = Ramu exact 54×48 cm footprint (zero blind reverse!)</div>
         <div>🟡 <b>Gold Line</b> = Official Nav2 Holonomic MPPI Path</div>
         <div>🟨 <b>Yellow Box</b> = Wall Dock ArUco ID 0 Landmark</div>
         <div style="margin-top:8px;color:#94a3b8;">Tip: Click <b>🔄 360° Scan</b> for a crisp zero-blur room sweep, or <b>🧭 Auto-Explore</b> for autonomous multi-room mapping!</div>
@@ -741,8 +912,8 @@ function clickMap(ev){
   const r = el.getBoundingClientRect();
   const u = (ev.clientX - r.left) / r.width;
   const v = (ev.clientY - r.top) / r.height;
-  const wx = (u * 10.0) - 5.0;
-  const wy = 5.0 - (v * 10.0);
+  const wx = (u * 14.0) - 7.0;
+  const wy = 7.0 - (v * 14.0);
   navCmd({cmd:'goal', x: wx, y: wy});
 }
 setInterval(()=>{ document.getElementById('mapImg').src = '/map.png?t=' + Date.now(); }, 500);
@@ -845,6 +1016,164 @@ setInterval(poll, 200); poll();
 """
 
 
+OBS_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
+<title>Ramu 3rd-Person Observer Cam (iPhone)</title>
+<style>
+  body { margin:0; background:#090d16; color:#f1f5f9; font-family:-apple-system,BlinkMacSystemFont,sans-serif; padding:14px; }
+  h2 { margin:0 0 6px; font-size:18px; color:#38bdf8; }
+  .pill { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; background:#334155; margin-bottom:10px; }
+  .ok { background:#065f46; color:#6ee7b7; }
+  video { width:100%; max-height:56vh; border-radius:12px; background:#000; object-fit:cover; display:block; }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  button { flex:1; min-width:130px; padding:13px; border:0; border-radius:10px; font-size:15px; font-weight:700; color:#fff; background:#2563eb; }
+  button.stop { background:#dc2626; }
+  button.dim { background:#334155; }
+  #overlay { display:none; position:fixed; inset:0; background:#000; color:#475569; align-items:center; justify-content:center; flex-direction:column; z-index:99; }
+</style>
+</head>
+<body>
+  <h2>🎥 Ramu 3rd-Person Observer Cam</h2>
+  <div id="st" class="pill">TAP START TO STREAM</div>
+  <video id="v" autoplay playsinline muted></video>
+  <canvas id="c" style="display:none;"></canvas>
+  <div class="row">
+    <button id="startBtn" onclick="startCam()">▶ Start Live Feed</button>
+    <button class="stop" onclick="stopCam()">⏹ Stop</button>
+    <button class="dim" onclick="toggleDim()">🌙 Screen Dim</button>
+  </div>
+  <div style="margin-top:10px;font-size:12px;color:#94a3b8;">
+    Point iPhone at Ramu on the floor (landscape gives the widest room view!). Streams ~8 FPS directly to Ubuntu (:8080/obs.jpg & :8080/obs.mjpg) with zero impact on Ramu's AI depth loop.
+  </div>
+  <div id="overlay" onclick="toggleDim()">
+    <div style="font-size:15px;">🎥 3rd-Person Observer Streaming…</div>
+    <div id="ost" style="font-size:12px;margin-top:6px;">Tap anywhere to wake screen</div>
+  </div>
+<script>
+let stream = null, running = false, inFlight = false, sent = 0, wakeLock = null;
+const v = document.getElementById('v'), c = document.getElementById('c'), ctx = c.getContext('2d');
+const st = document.getElementById('st'), ost = document.getElementById('ost');
+
+function toggleDim(){
+  const o = document.getElementById('overlay');
+  o.style.display = (o.style.display === 'flex') ? 'none' : 'flex';
+}
+async function startCam(){
+  stopCam();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 960 }, height: { ideal: 540 } },
+      audio: false
+    });
+    v.srcObject = stream;
+    await v.play();
+    if ('wakeLock' in navigator) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch(e){} }
+    running = true;
+    st.className = 'pill ok';
+    st.textContent = 'STREAMING LIVE';
+    loop();
+  } catch (e) {
+    st.textContent = 'CAM ERROR: ' + e.message;
+  }
+}
+function stopCam(){
+  running = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (wakeLock) { try { wakeLock.release(); } catch(e){} wakeLock = null; }
+  st.className = 'pill';
+  st.textContent = 'STOPPED';
+}
+function loop(){
+  if (!running) return;
+  if (!inFlight && v.videoWidth > 0) {
+    inFlight = true;
+    const scale = Math.min(1.0, 800 / Math.max(v.videoWidth, v.videoHeight));
+    c.width = Math.round(v.videoWidth * scale);
+    c.height = Math.round(v.videoHeight * scale);
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    c.toBlob(async (blob) => {
+      try {
+        const resp = await fetch('/obs_frame', { method: 'POST', headers: {'Content-Type':'image/jpeg'}, body: blob });
+        const j = await resp.json();
+        sent++;
+        const msg = `LIVE · ${j.fps} FPS · ${c.width}×${c.height} (#${sent})`;
+        st.textContent = msg;
+        ost.textContent = msg + ' · Tap to wake';
+      } catch(e) {
+        st.textContent = 'RETRYING...';
+      } finally {
+        inFlight = false;
+      }
+    }, 'image/jpeg', 0.74);
+  }
+  setTimeout(loop, 125); // ~8 FPS smooth 3rd-person view
+}
+</script>
+</body>
+</html>
+"""
+
+
+DEBUG_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Ramu Live Engineering Debug Quad</title>
+<style>
+  body { margin:0; background:#090d16; color:#f1f5f9; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; padding:12px; }
+  .bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+  h2 { margin:0; font-size:16px; color:#38bdf8; font-family:-apple-system,BlinkMacSystemFont,sans-serif; }
+  button { padding:6px 12px; border:0; border-radius:8px; background:#334155; color:#fff; font-weight:700; cursor:pointer; }
+  button.on { background:#059669; }
+  img { width:100%; max-width:1120px; border-radius:10px; border:1px solid #334155; display:block; background:#0f172a; }
+  pre { max-width:1120px; background:#0f172a; border:1px solid #1e293b; border-radius:8px; padding:10px; font-size:12px; color:#cbd5e1; overflow-x:auto; margin-top:10px; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <h2>🔬 Ramu 2×2 Live Engineering Debug Quad (FPV · Depth-V2 · 3rd-Person · 1080-Ray Map)</h2>
+    <div>
+      <button id="pbtn" class="on" onclick="togglePause()">⏸ Live 2 Hz</button>
+      <button onclick="window.open('/debug_quad.jpg?t='+Date.now(),'_blank')">📷 Raw JPEG</button>
+      <button onclick="window.location='/control'">⬅ Command Center</button>
+    </div>
+  </div>
+  <img id="qimg" src="/debug_quad.jpg" alt="Ramu Debug Quad"/>
+  <pre id="hud">Loading /api/debug ...</pre>
+<script>
+let paused = false;
+function togglePause(){
+  paused = !paused;
+  const b = document.getElementById('pbtn');
+  b.textContent = paused ? '▶ Paused' : '⏸ Live 2 Hz';
+  b.className = paused ? '' : 'on';
+}
+async function tick(){
+  if(paused) return;
+  document.getElementById('qimg').src = '/debug_quad.jpg?t=' + Date.now();
+  try {
+    const r = await fetch('/api/debug');
+    const j = await r.json();
+    const rb = j.robot || {}, ai = j.ai || {}, cm = j.cam || {};
+    const nav = (rb.nav || {});
+    document.getElementById('hud').textContent =
+      `CAM   | FPV:${cm.fpv_fps}fps (age ${cm.fpv_age_s}s)  OBS:${cm.obs_fps}fps (age ${cm.obs_age_s}s)\\n` +
+      `AI    | mode:${ai.mode||'-'}  res:${ai.res||'-'}  scale:${ai.scale} (n=${ai.scale_n})  pano:${ai.pano_fill}/1080  obs:${ai.obs_min_m}/${ai.obs_med_m}m  flow:${ai.flow_px}px  enc:${ai.enc_spd}m/s  slip:${ai.slip_streak}/3  dets:${ai.dets}\\n` +
+      `ROBOT | st:${rb.st||'-'}  nav:${nav.nav_state||'IDLE'}  pose:(${(rb.x||0).toFixed(2)}, ${(rb.y||0).toFixed(2)}, ${((rb.th||0)*57.2958).toFixed(1)}°)  vel:(${(rb.vx||0).toFixed(2)}, ${(rb.vy||0).toFixed(2)}, ${(rb.wz||0).toFixed(2)})\\n` +
+      `SENS  | bmp:${rb.bmp||0}  us:${rb.us}cm  tof:${JSON.stringify(rb.tof||[])}  enc:${JSON.stringify(rb.e||[])}`;
+  } catch(e){}
+}
+setInterval(tick, 500); tick();
+</script>
+</body>
+</html>
+"""
+
+
 def make_handler(state: CameraVisionState):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -869,6 +1198,82 @@ def make_handler(state: CameraVisionState):
                 self._send_bytes(200, "text/html; charset=utf-8", PHONE_HTML.encode("utf-8"))
             elif path == "/control":
                 self._send_bytes(200, "text/html; charset=utf-8", CONTROL_HTML.encode("utf-8"))
+            elif path == "/debug":
+                self._send_bytes(200, "text/html; charset=utf-8", DEBUG_HTML.encode("utf-8"))
+            elif path in ("/obs", "/iphone"):
+                self._send_bytes(200, "text/html; charset=utf-8", OBS_HTML.encode("utf-8"))
+            elif path == "/obs.jpg":
+                with state.lock:
+                    jpg = state.latest_obs_jpg
+                if jpg:
+                    self._send_bytes(200, "image/jpeg", jpg)
+                else:
+                    self._send_bytes(404, "text/plain", b"No 3rd-person iPhone feed yet (open https://192.168.1.21:8443/obs)")
+            elif path == "/api/debug":
+                telem = state.ros_node.get_robot_telemetry() if state.ros_node is not None else {}
+                ai_st = state._read_ai_stats()
+                with state.lock:
+                    cam_st = {
+                        "fpv_fps": round(state.fps, 1),
+                        "fpv_age_s": round(time.time() - state.last_frame_ts, 2) if state.last_frame_ts else None,
+                        "obs_fps": round(state.obs_fps, 1),
+                        "obs_age_s": round(time.time() - state.obs_ts, 2) if state.obs_ts else None,
+                    }
+                    ev_cnt = len(state.event_snaps)
+                    log_cnt = len(state.flight_log)
+                self._send_bytes(200, "application/json", json.dumps({
+                    "robot": telem, "ai": ai_st, "cam": cam_st,
+                    "events_count": ev_cnt, "flight_log_len": log_cnt,
+                }).encode("utf-8"))
+            elif path == "/api/flight_log":
+                n = min(300, max(1, int(qs.get("n", ["60"])[0])))
+                with state.lock:
+                    items = list(state.flight_log)[-n:]
+                self._send_bytes(200, "application/json", json.dumps({"count": len(items), "records": items}).encode("utf-8"))
+            elif path == "/api/events":
+                with state.lock:
+                    evs = [
+                        {"i": idx, "ts": e["ts"], "reason": e["reason"], "pose": e["pose"], "nav": e["nav"]}
+                        for idx, e in enumerate(state.event_snaps)
+                    ]
+                self._send_bytes(200, "application/json", json.dumps({"events": evs}).encode("utf-8"))
+            elif path == "/event_quad.jpg":
+                idx = int(qs.get("i", ["0"])[0])
+                with state.lock:
+                    jpg = state.event_snaps[idx]["jpg"] if 0 <= idx < len(state.event_snaps) else None
+                if jpg:
+                    self._send_bytes(200, "image/jpeg", jpg)
+                else:
+                    self._send_bytes(404, "text/plain", b"No incident snapshot at that index")
+            elif path == "/debug_quad.jpg":
+                jpg = state.render_debug_quad()
+                if jpg:
+                    self._send_bytes(200, "image/jpeg", jpg)
+                else:
+                    self._send_bytes(500, "text/plain", b"Quad encode error")
+            elif path == "/obs.mjpg" or self.path.startswith("/obs.mjpg?"):
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                try:
+                    while True:
+                        with state.obs_event:
+                            state.obs_event.wait(timeout=1.0)
+                            jpg = state.latest_obs_jpg
+                        if jpg:
+                            part = (
+                                b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                + str(len(jpg)).encode("ascii")
+                                + b"\r\n\r\n"
+                                + jpg
+                                + b"\r\n"
+                            )
+                            self.wfile.write(part)
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                    pass
             elif path == "/view":
                 self._send_bytes(200, "text/html; charset=utf-8", VIEW_HTML.encode("utf-8"))
             elif path == "/api/robot":
@@ -900,6 +1305,8 @@ def make_handler(state: CameraVisionState):
                         "age_s": round(time.time() - state.last_frame_ts, 2) if state.last_frame_ts else None,
                         "dock": state.dock_marker,
                         "markers": state.last_markers,
+                        "obs_fps": round(state.obs_fps, 1),
+                        "obs_age_s": round(time.time() - state.obs_ts, 2) if state.obs_ts else None,
                     }
                 self._send_bytes(200, "application/json", json.dumps(payload).encode("utf-8"))
             elif self.path == "/preview.mjpg" or self.path.startswith("/preview.mjpg?"):
@@ -948,6 +1355,14 @@ def make_handler(state: CameraVisionState):
                     return
                 raw = self.rfile.read(length)
                 res = state.ingest_jpeg(raw)
+                self._send_bytes(200, "application/json", json.dumps(res).encode("utf-8"))
+            elif self.path == "/obs_frame":
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 5_000_000:
+                    self._send_bytes(400, "application/json", b'{"ok":false,"error":"bad_length"}')
+                    return
+                raw = self.rfile.read(length)
+                res = state.ingest_obs_jpeg(raw)
                 self._send_bytes(200, "application/json", json.dumps(res).encode("utf-8"))
             elif self.path == "/api/nav":
                 length = int(self.headers.get("Content-Length", "0"))

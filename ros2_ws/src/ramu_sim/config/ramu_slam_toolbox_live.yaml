@@ -1,5 +1,5 @@
 # Ramu Stage-1 — Official ROS 2 Humble slam_toolbox Configuration
-# Tuned for 120-ray Metric Depth Virtual-LiDAR (/virtual_lidar/wall_scan) + 4,680 CPR Omni Odom + MPU-6050 Gyro
+# Tuned for 720-ray (0.5 deg) Keyframe-Only Metric Depth Panoramas (/virtual_lidar/wall_scan) + 4,680 CPR Odom + MPU-6050 Gyro
 
 slam_toolbox:
   ros__parameters:
@@ -23,52 +23,52 @@ slam_toolbox:
     # Timing & Crisp Grid Settings
     debug_logging: false
     throttle_scans: 1
-    transform_publish_period: 0.02     # 50 Hz map -> odom TF
+    transform_publish_period: 0.0      # Handled smoothly at 20 Hz from /pose by ramu_mapper_nav (zero TF lag between keyframes!)
     map_update_interval: 1.0           # 1 Hz crisp /map publication
     resolution: 0.05                   # 5 cm architectural wall grid
-    min_laser_range: 0.28
+    min_laser_range: 0.42
     max_laser_range: 5.50              # True 1:1 metric walls out to 5.5 meters!
-    transform_timeout: 1.50
+    transform_timeout: 0.50
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
     enable_interactive_mode: false
 
-    # Scan Triggering — standard minimum_travel_distance=0.10 prevents idle graph bloat while
-    # continuous 2.5 Hz scans keep map->odom TF <0.1s fresh for Nav2! Tight local search window
-    # prevents narrow 56° driving wedges from sliding walls sideways, while loop closure stays wide!
+    # Keyframe-Only Panorama Triggering — only crisp 720-ray (0.5 deg) blended 360° room
+    # panoramas enter the graph (driving ticks send all-NaN TF heartbeats!), so link_scan
+    # spans 3.5 m between consecutive room viewpoints while 4-wall lock prevents any drift!
     use_scan_matching: true
     use_scan_barycenter: true
-    minimum_travel_distance: 0.10
+    minimum_travel_distance: 0.08
     minimum_travel_heading: 0.40
     minimum_time_interval: 0.35
-    scan_buffer_size: 16
-    scan_buffer_maximum_scan_distance: 5.0
+    scan_buffer_size: 20
+    scan_buffer_maximum_scan_distance: 10.0
     link_match_minimum_response_fine: 0.18
-    link_scan_maximum_distance: 1.5
+    link_scan_maximum_distance: 4.5
 
     # Loop Closure (snaps rooms together & prevents ghost kitchens!)
     do_loop_closing: true
-    loop_search_maximum_distance: 3.5
-    loop_match_minimum_chain_size: 8
+    loop_search_maximum_distance: 4.5
+    loop_match_minimum_chain_size: 6
     loop_match_maximum_variance_coarse: 3.0
-    loop_match_minimum_response_coarse: 0.40
-    loop_match_minimum_response_fine: 0.50
+    loop_match_minimum_response_coarse: 0.38
+    loop_match_minimum_response_fine: 0.48
 
-    # Tight local Correlative Scan Matcher — trusts 4,680 CPR encoders + 0.00°-drift MPU-6050 gyro
-    # so narrow 56° driving scans NEVER slide 40 cm sideways and paint phantom walls across rooms!
-    correlation_search_space_dimension: 0.16
+    # Full-360° 720-ray Correlative Scan Matcher — wide enough (22 cm) to erase wheel slip
+    # between room stops while 4-wall panoramic geometry locks walls dead straight!
+    correlation_search_space_dimension: 0.22
     correlation_search_space_resolution: 0.015
-    correlation_search_space_smear_deviation: 0.06
+    correlation_search_space_smear_deviation: 0.05
 
     loop_search_space_dimension: 5.0
     loop_search_space_resolution: 0.05
     loop_search_space_smear_deviation: 0.03
 
-    distance_variance_penalty: 2.2
-    angle_variance_penalty: 3.0
+    distance_variance_penalty: 1.5
+    angle_variance_penalty: 2.5
     fine_search_angle_offset: 0.00349
     coarse_search_angle_offset: 0.12
-    coarse_angle_resolution: 0.02
-    minimum_angle_penalty: 0.9
+    coarse_angle_resolution: 0.015
+    minimum_angle_penalty: 0.80
     minimum_distance_penalty: 0.7
     use_response_expansion: true

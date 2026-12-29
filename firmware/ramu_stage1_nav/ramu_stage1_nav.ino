@@ -51,6 +51,8 @@ static const float SQRT3_2        = 0.8660254f;
 static const int MOTOR_SIGN[3]    = {-1, -1, 1};
 // Encoder sign (matches motor sign so positive wheel rad/s = positive encoder delta)
 static const int ENC_SIGN[3]      = {1, 1, -1};
+// Optical 360-deg calibrated MPU-6050 gyro-Z scale (true_angle = sign*360 + err; CCW=1.0150, CW=1.0178 -> avg 1.0165)
+static const float GYRO_Z_SCALE   = 1.0165f;
 
 static const float KP = 22.0f;
 static const float KI = 45.0f;
@@ -91,9 +93,20 @@ float ultraCm = -1.0f;
 VL53L0X tof[6];
 bool tofOk[6] = {false, false, false, false, false, false};
 int  tofMm[6] = {-1, -1, -1, -1, -1, -1};
+int  tofHist[6][3] = {{-1,-1,-1},{-1,-1,-1},{-1,-1,-1},{-1,-1,-1},{-1,-1,-1},{-1,-1,-1}};
+uint8_t tofHistIdx[6] = {0, 0, 0, 0, 0, 0};
+uint8_t tofNearHits[6] = {0, 0, 0, 0, 0, 0};
+uint8_t ultraNearHits = 0;
 uint8_t tofNextIdx = 0;
 uint32_t lastTofMs = 0;
 uint32_t lastUltraMs = 0;
+
+static int median3(int a, int b, int c) {
+  if (a > b) { int t = a; a = b; b = t; }
+  if (b > c) { int t = b; b = c; c = t; }
+  if (a > b) { int t = a; a = b; b = t; }
+  return b;
+}
 
 bool motorsActive = false;
 uint32_t cmdDeadlineMs = 0;
@@ -162,22 +175,24 @@ static void stopAll(const char* reason) {
   statusText = reason;
 }
 
-// Helper: last-millisecond hardware airbag when Guard is ON (Ubuntu DWB planner steers around obstacles at 45 cm!)
+// Helper: last-millisecond hardware airbag when Guard is ON (Ubuntu Nav2 steers around obstacles at 45 cm!)
+// Uses debounced 3-sample-median readings so dust/crosstalk spikes never slam brakes in open floor;
+// mechanical bumper microswitch stays 0-latency instant.
 static const char* checkSafetyReflex(float vx, float vy) {
   if (!bumperGuardEnabled) return nullptr;
   if (vx > 0.0f) {
     if (bumperTripped) return "BUMPER-STOP";
-    if ((tofOk[0] && tofMm[0] > 15 && tofMm[0] < 120) ||
-        (tofOk[1] && tofMm[1] > 15 && tofMm[1] < 120) ||
-        (ultraCm > 2.0f && ultraCm < 12.0f)) {
+    if ((tofOk[0] && tofNearHits[0] >= 3) ||
+        (tofOk[1] && tofNearHits[1] >= 3) ||
+        (ultraNearHits >= 3)) {
       return "FRONT-OBST";
     }
-    if ((tofOk[4] && tofMm[4] > 180) || (tofOk[5] && tofMm[5] > 180)) {
+    if ((tofOk[4] && tofNearHits[4] >= 3) || (tofOk[5] && tofNearHits[5] >= 3)) {
       return "CLIFF-STOP";
     }
   }
-  if (vy > 0.0f && tofOk[2] && tofMm[2] > 15 && tofMm[2] < 110) return "SIDE-L-OBST";
-  if (vy < 0.0f && tofOk[3] && tofMm[3] > 15 && tofMm[3] < 110) return "SIDE-R-OBST";
+  if (vy > 0.0f && tofOk[2] && tofNearHits[2] >= 3) return "SIDE-L-OBST";
+  if (vy < 0.0f && tofOk[3] && tofNearHits[3] >= 3) return "SIDE-R-OBST";
   return nullptr;
 }
 
@@ -259,7 +274,7 @@ static void updateImu(float dt) {
   Wire.write(0x47);
   if (Wire.endTransmission(false) == 0 && Wire.requestFrom(MPU_ADDR, (uint8_t)2) == 2) {
     int16_t raw = (Wire.read() << 8) | Wire.read();
-    float degS = ((float)raw - gyroZBias) / 131.0f;
+    float degS = (((float)raw - gyroZBias) / 131.0f) * GYRO_Z_SCALE;
     if (fabsf(degS) < 0.25f) degS = 0.0f;  // deadband stationary drift
     imuGzRadS = degS * (PI / 180.0f);
     imuYawRad += imuGzRadS * dt;
@@ -299,8 +314,28 @@ static void pollOneTof() {
   // Non-blocking check: only read if new sample is ready (< 0.6 ms!)
   if ((tof[i].readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07) != 0) {
     uint16_t mm = tof[i].readRangeContinuousMillimeters();
-    if (!tof[i].timeoutOccurred()) {
-      tofMm[i] = (mm > 2000) ? 2000 : (int)mm;
+    if (!tof[i].timeoutOccurred() && mm > 0) {
+      int clamped = (mm > 2000) ? 2000 : (int)mm;
+      // 3-sample median filter kills single-frame dust / I2C spikes
+      if (tofHist[i][0] < 0) {
+        tofHist[i][0] = tofHist[i][1] = tofHist[i][2] = clamped;
+      } else {
+        tofHist[i][tofHistIdx[i]] = clamped;
+        tofHistIdx[i] = (tofHistIdx[i] + 1) % 3;
+      }
+      int filt = median3(tofHist[i][0], tofHist[i][1], tofHist[i][2]);
+      tofMm[i] = filt;
+
+      // 3-hit debounce for safety airbag (ignores <20 mm lens-film/dust crosstalk on horizontal ToFs)
+      bool trip = false;
+      if (i == 0 || i == 1)      trip = (filt > 20 && filt < 120);
+      else if (i == 2 || i == 3) trip = (filt > 20 && filt < 110);
+      else if (i == 4 || i == 5) trip = (filt > 180);
+      if (trip) {
+        if (tofNearHits[i] < 10) tofNearHits[i]++;
+      } else {
+        tofNearHits[i] = 0;
+      }
     }
   }
   tcaSelect(0);
@@ -315,8 +350,14 @@ static void pollUltrasonic() {
   unsigned long us = pulseIn(PIN_ECHO, HIGH, 12000);  // max ~200 cm, <= 12 ms
   if (us > 0) {
     ultraCm = (us * 0.0343f) * 0.5f;
+    if (ultraCm > 2.0f && ultraCm < 12.0f) {
+      if (ultraNearHits < 10) ultraNearHits++;
+    } else {
+      ultraNearHits = 0;
+    }
   } else {
     ultraCm = -1.0f;
+    ultraNearHits = 0;
   }
 }
 
@@ -342,14 +383,15 @@ static void controlStep(float dt) {
   measVy = -(v0 + v1 - 2.0f * v2) / 3.0f;
   measWz = (v0 + v1 + v2) / (3.0f * ROBOT_R);
 
+  // Refresh MPU-6050 gyro sample first so odomTh uses the fresh current-tick angular rate (zero 1-tick lag!)
+  updateImu(dt);
+
   // Integrate world odometry (prefer IMU gyro Z if healthy)
   float wzUse = imuOk ? imuGzRadS : measWz;
   float thMid = odomTh + 0.5f * wzUse * dt;
   odomX  += (measVx * cosf(thMid) - measVy * sinf(thMid)) * dt;
   odomY  += (measVx * sinf(thMid) + measVy * cosf(thMid)) * dt;
   odomTh += wzUse * dt;
-
-  updateImu(dt);
 
   // Bumper + Obstacle + Cliff onboard safety reflex check (50 Hz!)
   bumperTripped = (digitalRead(PIN_BUMPER) == HIGH);
