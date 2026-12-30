@@ -30,9 +30,10 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Image, LaserScan
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Int32, String
 
 MODEL_DIR = os.path.expanduser("~/ramu_ws/models")
+DP2S_PATH = os.path.join(MODEL_DIR, "dp2s_224x288_fp32.onnx")
 DAV2_FP32_PATH = os.path.join(MODEL_DIR, "dav2_metric_indoor_small_fp32.onnx")
 DAV2_Q8_PATH = os.path.join(MODEL_DIR, "dav2_metric_indoor_small_q8.onnx")
 YOLO_PATH = os.path.join(MODEL_DIR, "yolov8n.onnx")
@@ -41,8 +42,8 @@ CAM_HEIGHT_M = 0.23
 CAM_X_OFFSET_M = 0.04
 CAM_PITCH_RAD = 0.0
 
-PORTRAIT_HFOV_DEG = 56.0
-LANDSCAPE_HFOV_DEG = 72.0
+PORTRAIT_HFOV_DEG = 32.8
+LANDSCAPE_HFOV_DEG = 68.5
 
 PANO_RAYS = 1080              # 0.333 deg/ray (Hokuyo/RPLIDAR density -> 3.2 cm spacing even at 5.5 m!)
 PANO_STEP_DEG = 360.0 / PANO_RAYS
@@ -60,7 +61,7 @@ OBS_MAX_M = 3.50
 OBS_Z_MIN_M = 0.10            # 10 cm clear of glossy floor reflections while catching all legs/boxes
 OBS_Z_MAX_M = 0.65            # Catches overhanging plastic chair seats & low tables!
 
-PROCESS_PERIOD_ACTIVE_S = 0.42
+PROCESS_PERIOD_ACTIVE_S = 0.38
 PROCESS_PERIOD_IDLE_S = 0.90  # Saves i5 CPU when robot is parked idle >6 s
 MAX_MAP_WZ = 0.35
 STITCH_MAX_WZ = 0.14
@@ -99,6 +100,8 @@ class RamuVirtualLiDAR(Node):
         self.obs_pub = self.create_publisher(LaserScan, "/camera/scan", 5)
         self.det_pub = self.create_publisher(String, "/ramu/ai_detections", 5)
         self.slip_pub = self.create_publisher(Bool, "/ramu/wheel_slip", 5)
+        self.stitch_pub = self.create_publisher(Int32, "/virtual_lidar/stitch_seq", 10)
+        self.stitch_seq = 0
 
         self.create_subscription(Image, "/camera/image_raw", self.on_image, 1)
         self.create_subscription(LaserScan, "/sensors/scan", self.on_phys_scan, 5)
@@ -106,8 +109,17 @@ class RamuVirtualLiDAR(Node):
         self.create_subscription(String, "/ramu/sweep_mode", self.on_sweep_mode, 10)
 
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
+        opts.intra_op_num_threads = 3
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+        self.dp2_sess = None
+        self.dp2_in = None
+        self.dp2_scale = 1.0
+        prefer_dp2s = os.environ.get("RAMU_DEPTH_MODEL", "dav2").lower() == "dp2s"
+        if prefer_dp2s and os.path.exists(DP2S_PATH):
+            self.dp2_sess = ort.InferenceSession(DP2S_PATH, opts, providers=["CPUExecutionProvider"])
+            self.dp2_in = self.dp2_sess.get_inputs()[0].name
+            self.get_logger().info(f"Loaded DepthPro2-S ONNX: {os.path.basename(DP2S_PATH)}")
 
         self.depth_sess = None
         self.depth_in = None
@@ -137,6 +149,7 @@ class RamuVirtualLiDAR(Node):
         self._latest_stamp = None
         self._latest_odom = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         self._latest_odom_stamp = None
+        self._last_odom_rx_ts = 0.0
         self._last_motion_ts = time.time()
         self._frame_evt = threading.Event()
 
@@ -222,6 +235,7 @@ class RamuVirtualLiDAR(Node):
         with self._frame_lock:
             self._latest_odom = (ox, oy, oyaw, vx, vy, wz)
             self._latest_odom_stamp = msg.header.stamp
+            self._last_odom_rx_ts = time.time()
             if moving:
                 self._last_motion_ts = time.time()
 
@@ -265,7 +279,21 @@ class RamuVirtualLiDAR(Node):
 
     def run_depth(self, bgr: np.ndarray, hires: bool = False):
         h, w = bgr.shape[:2]
-        # 294x392 (21x28 ViT patches) on stationary 360° panorama stops; 252x336 (18x24) while driving
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+        # Portrait DepthPro2-S (224x288 FP32 ONNX, ~1.8x faster than DAV2 on CPU, native metric inv-depth)
+        if h >= w and self.dp2_sess is not None:
+            hfov_deg = PORTRAIT_HFOV_DEG
+            img = cv2.resize(rgb, (224, 288), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+            x = np.transpose((img - mean) / std, (2, 0, 1))[None, :, :, :]
+            inv_depth = np.squeeze(self.dp2_sess.run(None, {self.dp2_in: x})[0]).astype(np.float32)
+            f_norm = 0.5 / math.tan(math.radians(hfov_deg) * 0.5)
+            depth_m = np.clip(f_norm / np.maximum(inv_depth, 1e-4), 0.10, 20.0)
+            return depth_m, hfov_deg, "dp2s"
+
+        # Fallback: Depth-Anything-V2 Metric Indoor (landscape or RAMU_DEPTH_MODEL=dav2)
         if h >= w:
             tw, th = (294, 392) if hires else (252, 336)
             hfov_deg = PORTRAIT_HFOV_DEG
@@ -273,13 +301,10 @@ class RamuVirtualLiDAR(Node):
             tw, th = (392, 294) if hires else (336, 252)
             hfov_deg = LANDSCAPE_HFOV_DEG
 
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         img = cv2.resize(rgb, (tw, th), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
         x = np.transpose((img - mean) / std, (2, 0, 1))[None, :, :, :]
         out = self.depth_sess.run(None, {self.depth_in: x})[0]
-        return np.clip(np.squeeze(out).astype(np.float32), 0.10, 20.0), hfov_deg
+        return np.clip(np.squeeze(out).astype(np.float32), 0.10, 20.0), hfov_deg, "dav2"
 
     def run_yolo(self, bgr: np.ndarray, depth_m: np.ndarray) -> list:
         h, w = bgr.shape[:2]
@@ -459,8 +484,9 @@ class RamuVirtualLiDAR(Node):
             with self._frame_lock:
                 frame = self._latest_frame
                 ox, oy, oyaw, vx, vy, wz = self._latest_odom
+                last_odom_rx = self._last_odom_rx_ts
                 last_motion = self._last_motion_ts
-            if frame is None or self.depth_sess is None:
+            if frame is None or (self.dp2_sess is None and self.depth_sess is None):
                 continue
 
             with self._ring_lock:
@@ -479,6 +505,8 @@ class RamuVirtualLiDAR(Node):
             gray_small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 120), interpolation=cv2.INTER_AREA)
             # Crop out bottom 18% (canopy/wire loops) so only true room texture is tracked
             roi_gray = gray_small[10:98, :]
+            if (now - last_odom_rx) > 1.0:
+                vx = vy = wz = 0.0
             enc_speed = math.hypot(vx, vy) + 0.215 * abs(wz)
             self._last_enc_spd = enc_speed
             med_flow = 0.0
@@ -518,10 +546,13 @@ class RamuVirtualLiDAR(Node):
             is_stationary_pre = (abs(vx) <= STITCH_MAX_LIN) and (abs(vy) <= STITCH_MAX_LIN) and (abs(wz) <= STITCH_MAX_WZ)
             use_hires = False
 
-            # 1) Metric Depth Inference (Depth-Anything-V2-Metric-Indoor-Small FP32)
-            raw_depth, hfov_deg = self.run_depth(frame, hires=use_hires)
-            self._calibrate_metric_scale(raw_depth, vx, vy, wz, now, hires=use_hires)
-            eff_scale = self.metric_scale * (HIRES_SCALE_RATIO if use_hires else 1.0)
+            # 1) Metric Depth Inference (DepthPro2-S FP32 ONNX for portrait, DAV2 fallback)
+            raw_depth, hfov_deg, depth_backend = self.run_depth(frame, hires=use_hires)
+            if depth_backend == "dp2s":
+                eff_scale = self.dp2_scale
+            else:
+                self._calibrate_metric_scale(raw_depth, vx, vy, wz, now, hires=use_hires)
+                eff_scale = self.metric_scale * (HIRES_SCALE_RATIO if use_hires else 1.0)
             depth_m = raw_depth * eff_scale
             dh, dw = depth_m.shape
 
@@ -609,6 +640,10 @@ class RamuVirtualLiDAR(Node):
                                     self.ring_max_w[w_idx] = w_lens
 
                     smoothed_ring, ring_fill = self._build_smooth_world_ring()
+
+                if is_stationary:
+                    self.stitch_seq += 1
+                    self.stitch_pub.publish(Int32(data=self.stitch_seq))
 
                 # Rotate stitched 720-ray world ring into current robot base_footprint (-180.0..+179.5 deg)
                 shift = int(round(math.degrees(oyaw2) / PANO_STEP_DEG))
@@ -732,6 +767,7 @@ class RamuVirtualLiDAR(Node):
                     stats = {
                         "ts": round(now, 2),
                         "mode": cur_mode,
+                        "model": depth_backend,
                         "res": f"{dw}x{dh}",
                         "scale": round(eff_scale, 3),
                         "scale_n": self.scale_samples,
@@ -752,7 +788,7 @@ class RamuVirtualLiDAR(Node):
 
             if self.frame_idx % 12 == 1:
                 self.get_logger().info(
-                    f"Virtual-LiDAR #{self.frame_idx}: mode={cur_mode} res={dw}x{dh} "
+                    f"Virtual-LiDAR #{self.frame_idx}: model={depth_backend} mode={cur_mode} res={dw}x{dh} "
                     f"scale={eff_scale:.3f}(n={self.scale_samples}) pano1080={ring_fill}/1080 dets={len(self.last_dets)}"
                 )
 
