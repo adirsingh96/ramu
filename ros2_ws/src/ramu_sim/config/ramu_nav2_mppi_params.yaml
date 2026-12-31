@@ -153,12 +153,9 @@ local_costmap:
       # True Ramu Stage-1 8-point polygon (54x48 cm: +27 cm front bumper, +-24 cm omni wheels, -27 cm E-stop/charge tail)
       footprint: "[[0.27, 0.16], [0.16, 0.24], [-0.06, 0.24], [-0.27, 0.19], [-0.27, -0.19], [-0.06, -0.24], [0.16, -0.24], [0.27, -0.16]]"
       footprint_padding: 0.0
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
-      static_layer:
-        plugin: "nav2_costmap_2d::StaticLayer"
-        map_topic: /map_clean
-        map_subscribe_transient_local: True
-        subscribe_to_updates: True
+      # Sensor-only local_costmap (live 6x ToF + US + live Depth-V2): NEVER freezes on stale/shifted
+      # static map walls while global_costmap handles clean room-to-room routing over /map_clean!
+      plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True

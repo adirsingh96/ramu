@@ -96,6 +96,8 @@ int  tofMm[6] = {-1, -1, -1, -1, -1, -1};
 int  tofHist[6][3] = {{-1,-1,-1},{-1,-1,-1},{-1,-1,-1},{-1,-1,-1},{-1,-1,-1},{-1,-1,-1}};
 uint8_t tofHistIdx[6] = {0, 0, 0, 0, 0, 0};
 uint8_t tofNearHits[6] = {0, 0, 0, 0, 0, 0};
+uint32_t tofLastSampleMs[6] = {0, 0, 0, 0, 0, 0};
+uint32_t tofLastRetryMs[6] = {0, 0, 0, 0, 0, 0};
 uint8_t ultraNearHits = 0;
 uint8_t tofNextIdx = 0;
 uint32_t lastTofMs = 0;
@@ -298,6 +300,7 @@ static void initTofSensors() {
       tof[i].startContinuous(50);
       tofOk[i] = true;
       tofMm[i] = 0;
+      tofLastSampleMs[i] = millis();
     } else {
       tofOk[i] = false;
       tofMm[i] = -1;
@@ -309,12 +312,43 @@ static void initTofSensors() {
 static void pollOneTof() {
   int i = tofNextIdx;
   tofNextIdx = (tofNextIdx + 1) % 6;
-  if (!tofOk[i]) return;
-  if (!tcaSelect(i + 1)) return;
+  uint32_t nowMs = millis();
+  if (!tcaSelect(i + 1)) {
+    tofNearHits[i] = 0;
+    return;
+  }
+
+  // Per-channel stale-sample / hung-VL53L0X auto-recovery (rate-limited to 2.5 s)
+  if (!tofOk[i] || (nowMs - tofLastSampleMs[i] > 1200)) {
+    if (nowMs - tofLastRetryMs[i] > 2500) {
+      tofLastRetryMs[i] = nowMs;
+      tofNearHits[i] = 0;
+      tofHist[i][0] = tofHist[i][1] = tofHist[i][2] = -1;
+      Wire.beginTransmission(0x29);
+      if (Wire.endTransmission() == 0) {
+        tof[i].setTimeout(40);
+        if (tof[i].init()) {
+          tof[i].setMeasurementTimingBudget(33000);
+          tof[i].startContinuous(50);
+          tofOk[i] = true;
+          tofLastSampleMs[i] = nowMs;
+        } else {
+          tofOk[i] = false;
+          tofMm[i] = -1;
+        }
+      } else {
+        tofOk[i] = false;
+        tofMm[i] = -1;
+      }
+    }
+    if (!tofOk[i]) return;
+  }
+
   // Non-blocking check: only read if new sample is ready (< 0.6 ms!)
   if ((tof[i].readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07) != 0) {
     uint16_t mm = tof[i].readRangeContinuousMillimeters();
     if (!tof[i].timeoutOccurred() && mm > 0) {
+      tofLastSampleMs[i] = nowMs;
       int clamped = (mm > 2000) ? 2000 : (int)mm;
       // 3-sample median filter kills single-frame dust / I2C spikes
       if (tofHist[i][0] < 0) {
@@ -326,11 +360,12 @@ static void pollOneTof() {
       int filt = median3(tofHist[i][0], tofHist[i][1], tofHist[i][2]);
       tofMm[i] = filt;
 
-      // 3-hit debounce for safety airbag (ignores <20 mm lens-film/dust crosstalk on horizontal ToFs)
+      // 3-hit debounce for safety airbag (ignores <20 mm lens-film/dust crosstalk on horizontal ToFs;
+      // 132 mm cliff catches 2.5+ cm sunken washing-machine/bathroom tile drops while keeping +20 mm margin over 98-112 mm flat floor!)
       bool trip = false;
       if (i == 0 || i == 1)      trip = (filt > 20 && filt < 120);
       else if (i == 2 || i == 3) trip = (filt > 20 && filt < 110);
-      else if (i == 4 || i == 5) trip = (filt > 180);
+      else if (i == 4 || i == 5) trip = (filt > 132);
       if (trip) {
         if (tofNearHits[i] < 10) tofNearHits[i]++;
       } else {

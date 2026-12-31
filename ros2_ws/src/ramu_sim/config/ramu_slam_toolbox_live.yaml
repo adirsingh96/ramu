@@ -54,21 +54,22 @@ slam_toolbox:
     loop_match_minimum_response_coarse: 0.38
     loop_match_minimum_response_fine: 0.48
 
-    # Full-360° 720-ray Correlative Scan Matcher — wide enough (22 cm) to erase wheel slip
-    # between room stops while 4-wall panoramic geometry locks walls dead straight!
-    correlation_search_space_dimension: 0.22
+    # Full-360° 1080-ray Correlative Scan Matcher — trusts calibrated 4,680 CPR encoders +
+    # MPU-6050 gyro (prevents +42 cm doorway shifts) while keeping response_expansion=true so
+    # Sweep #1 (1080 rays vs 205-ray boot scan) NEVER gets rejected!
+    correlation_search_space_dimension: 0.16
     correlation_search_space_resolution: 0.015
     correlation_search_space_smear_deviation: 0.05
 
-    loop_search_space_dimension: 5.0
+    loop_search_space_dimension: 4.5
     loop_search_space_resolution: 0.05
     loop_search_space_smear_deviation: 0.03
 
-    distance_variance_penalty: 1.5
-    angle_variance_penalty: 2.5
+    distance_variance_penalty: 3.0
+    angle_variance_penalty: 4.5
     fine_search_angle_offset: 0.00349
     coarse_search_angle_offset: 0.12
     coarse_angle_resolution: 0.015
     minimum_angle_penalty: 0.80
-    minimum_distance_penalty: 0.7
+    minimum_distance_penalty: 0.70
     use_response_expansion: true

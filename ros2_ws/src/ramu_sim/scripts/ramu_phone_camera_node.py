@@ -572,7 +572,7 @@ PHONE_HTML = """<!DOCTYPE html>
   h1 { font-size: 1.15rem; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
   .sub { font-size: 0.78rem; color: #8b949e; margin-bottom: 12px; }
   .card { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
-  video { width: 100%; border-radius: 10px; background: #000; display: block; max-height: 44vh; object-fit: cover; }
+  video { width: 100%; border-radius: 10px; background: #000; display: block; max-height: 44vh; object-fit: contain; }
   canvas { display: none; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   button, select {
@@ -604,6 +604,9 @@ PHONE_HTML = """<!DOCTYPE html>
       <button onclick="setBlackout(true)">🌙 OLED Black</button>
     </div>
     <div class="row">
+      <select id="camSel">
+        <option value="">Back 1× (Default)</option>
+      </select>
       <select id="resSel">
         <option value="320x240">320 × 240 (Max Speed · 25+ FPS)</option>
         <option value="480x360" selected>480 × 360 (Fast FPV · 20 FPS)</option>
@@ -619,7 +622,8 @@ PHONE_HTML = """<!DOCTYPE html>
   </div>
 
   <div class="card status">
-    <div>Stream: <span id="stStream" class="badge warn">STOPPED</span> &nbsp; <span id="stFps">0.0 FPS</span></div>
+    <div>Stream: <span id="stStream" class="badge warn">STOPPED</span> &nbsp; <span id="stFps">0.0 FPS</span> &nbsp; <span id="stDims" style="color:#8b949e;">-</span></div>
+    <div id="stZoom" style="margin-top:4px; color:#58a6ff;">Zoom cap: waiting...</div>
     <div style="margin-top:6px;">Dock ArUco ID 0: <span id="stAruco" class="badge warn">WAITING</span></div>
     <div id="stPose" style="margin-top:6px; color:#8b949e;">Point rear camera at ArUco ID 0 tile...</div>
   </div>
@@ -649,6 +653,27 @@ function setBlackout(on) {
   document.getElementById('blackout').style.display = on ? 'flex' : 'none';
 }
 
+let camLensHint = 'main';
+async function populateCameras() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const vids = devs.filter(d => d.kind === 'videoinput');
+    const sel = document.getElementById('camSel');
+    if (!sel || vids.length === 0) return;
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">Back 1× (Default)</option>';
+    vids.forEach((d, idx) => {
+      const lbl = d.label || ('Camera ' + idx);
+      const isUltra = /wide|0\\.5|0\\.6|ultra|back2|camera 2/i.test(lbl) && !/tele|front/i.test(lbl);
+      const opt = document.createElement('option');
+      opt.value = d.deviceId + (isUltra ? '|ultra' : '|main');
+      opt.textContent = (isUltra ? '🟢 ULTRAWIDE: ' : '') + lbl;
+      sel.appendChild(opt);
+    });
+    if (prev) sel.value = prev;
+  } catch (e) {}
+}
+
 async function toggleStream() {
   if (streaming) {
     streaming = false;
@@ -662,11 +687,35 @@ async function toggleStream() {
   }
 
   const [w, h] = document.getElementById('resSel').value.split('x').map(Number);
+  const camChoice = (document.getElementById('camSel').value || '').split('|');
+  const devId = camChoice[0] || '';
+  camLensHint = camChoice[1] || 'main';
+  const vConstraint = devId
+    ? { deviceId: { exact: devId }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } }
+    : { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } };
   try {
     mediaStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } },
+      video: vConstraint,
       audio: false
     });
+    await populateCameras();
+    const vTrack = mediaStream.getVideoTracks()[0];
+    try {
+      const caps = vTrack && vTrack.getCapabilities ? vTrack.getCapabilities() : {};
+      if (caps.zoom) {
+        const zInfo = `Zoom cap: ${caps.zoom.min}–${caps.zoom.max} (step ${caps.zoom.step || '?'})`;
+        document.getElementById('stZoom').textContent = zInfo;
+        if (caps.zoom.min < 0.9) {
+          await vTrack.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] });
+          camLensHint = 'ultra';
+          document.getElementById('stZoom').textContent = zInfo + ' → SET ULTRA ' + caps.zoom.min + '×!';
+        }
+      } else {
+        document.getElementById('stZoom').textContent = 'Zoom cap: none exposed by Chrome';
+      }
+    } catch (ze) {
+      document.getElementById('stZoom').textContent = 'Zoom err: ' + ze.message;
+    }
     vid.srcObject = mediaStream;
     await vid.play();
     await requestWakeLock();
@@ -689,15 +738,20 @@ async function pumpFrames(targetW, targetH) {
       const scale = Math.min(1.0, Math.max(targetW, targetH) / Math.max(vid.videoWidth, vid.videoHeight));
       cvs.width = Math.round(vid.videoWidth * scale);
       cvs.height = Math.round(vid.videoHeight * scale);
+      const sd = document.getElementById('stDims');
+      if (sd) sd.textContent = `${cvs.width}×${cvs.height}`;
       ctx.drawImage(vid, 0, 0, cvs.width, cvs.height);
       const q = parseFloat(document.getElementById('qualSel').value);
       const blob = await new Promise(r => cvs.toBlob(r, 'image/jpeg', q));
       if (blob && streaming) {
         inFlight++;
+        const ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        const to = ac ? setTimeout(() => ac.abort(), 1500) : null;
         fetch('/frame', {
           method: 'POST',
-          headers: { 'Content-Type': 'image/jpeg' },
-          body: blob
+          headers: { 'Content-Type': 'image/jpeg', 'X-Cam-Lens': camLensHint },
+          body: blob,
+          signal: ac ? ac.signal : undefined
         }).then(async (resp) => {
           if (resp.ok) {
             const data = await resp.json();
@@ -717,7 +771,7 @@ async function pumpFrames(targetW, targetH) {
               document.getElementById('boInfo').textContent = `${data.fps.toFixed(1)} FPS · Streaming (tap to wake)`;
             }
           }
-        }).catch(() => {}).finally(() => { inFlight--; });
+        }).catch(() => {}).finally(() => { if (to) clearTimeout(to); inFlight--; });
       }
       await new Promise(r => setTimeout(r, 10));
     } else {
@@ -1162,7 +1216,7 @@ async function tick(){
     const nav = (rb.nav || {});
     document.getElementById('hud').textContent =
       `CAM   | FPV:${cm.fpv_fps}fps (age ${cm.fpv_age_s}s)  OBS:${cm.obs_fps}fps (age ${cm.obs_age_s}s)\\n` +
-      `AI    | mode:${ai.mode||'-'}  res:${ai.res||'-'}  scale:${ai.scale} (n=${ai.scale_n})  pano:${ai.pano_fill}/1080  obs:${ai.obs_min_m}/${ai.obs_med_m}m  flow:${ai.flow_px}px  enc:${ai.enc_spd}m/s  slip:${ai.slip_streak}/3  dets:${ai.dets}\\n` +
+      `AI    | mode:${ai.mode||'-'}  res:${ai.res||'-'}  hfov:${ai.hfov_deg||'?'}°(${ai.lens||'main'})  scale:${ai.scale} (n=${ai.scale_n})  pano:${ai.pano_fill}/1080  obs:${ai.obs_min_m}/${ai.obs_med_m}m  flow:${ai.flow_px}px  enc:${ai.enc_spd}m/s  slip:${ai.slip_streak}/2  dets:${ai.dets}\\n` +
       `ROBOT | st:${rb.st||'-'}  nav:${nav.nav_state||'IDLE'}  pose:(${(rb.x||0).toFixed(2)}, ${(rb.y||0).toFixed(2)}, ${((rb.th||0)*57.2958).toFixed(1)}°)  vel:(${(rb.vx||0).toFixed(2)}, ${(rb.vy||0).toFixed(2)}, ${(rb.wz||0).toFixed(2)})\\n` +
       `SENS  | bmp:${rb.bmp||0}  us:${rb.us}cm  tof:${JSON.stringify(rb.tof||[])}  enc:${JSON.stringify(rb.e||[])}`;
   } catch(e){}
@@ -1245,6 +1299,18 @@ def make_handler(state: CameraVisionState):
                     self._send_bytes(200, "image/jpeg", jpg)
                 else:
                     self._send_bytes(404, "text/plain", b"No incident snapshot at that index")
+            elif path == "/pano_strip.jpg":
+                if os.path.exists("/tmp/ramu_pano_strip.jpg"):
+                    with open("/tmp/ramu_pano_strip.jpg", "rb") as f:
+                        self._send_bytes(200, "image/jpeg", f.read())
+                else:
+                    self._send_bytes(404, "text/plain", b"No 360 strip yet")
+            elif path == "/api/vlm":
+                if os.path.exists("/tmp/ramu_vlm_advice.json"):
+                    with open("/tmp/ramu_vlm_advice.json", "rb") as f:
+                        self._send_bytes(200, "application/json", f.read())
+                else:
+                    self._send_bytes(200, "application/json", b"{}")
             elif path == "/debug_quad.jpg":
                 jpg = state.render_debug_quad()
                 if jpg:
@@ -1353,6 +1419,14 @@ def make_handler(state: CameraVisionState):
                 if length <= 0 or length > 5_000_000:
                     self._send_bytes(400, "application/json", b'{"ok":false,"error":"bad_length"}')
                     return
+                lens_hdr = (self.headers.get("X-Cam-Lens", "main") or "main").strip().lower()
+                if lens_hdr in ("main", "ultra") and getattr(state, "_last_lens", None) != lens_hdr:
+                    state._last_lens = lens_hdr
+                    try:
+                        with open("/tmp/ramu_cam_lens.txt", "w") as f:
+                            f.write(lens_hdr)
+                    except Exception:
+                        pass
                 raw = self.rfile.read(length)
                 res = state.ingest_jpeg(raw)
                 self._send_bytes(200, "application/json", json.dumps(res).encode("utf-8"))

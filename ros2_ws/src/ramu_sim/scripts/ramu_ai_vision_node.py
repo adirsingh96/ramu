@@ -20,6 +20,7 @@ Publishes:
 import json
 import math
 import os
+import subprocess
 import threading
 import time
 
@@ -44,6 +45,10 @@ CAM_PITCH_RAD = 0.0
 
 PORTRAIT_HFOV_DEG = 32.8
 LANDSCAPE_HFOV_DEG = 68.5
+ULTRA_PORTRAIT_HFOV_DEG = 56.0
+ULTRA_LANDSCAPE_HFOV_DEG = 104.0
+PANO_STRIP_PATH = "/tmp/ramu_pano_strip.jpg"
+VLM_PILOT_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ramu_vlm_pilot.py")
 
 PANO_RAYS = 1080              # 0.333 deg/ray (Hokuyo/RPLIDAR density -> 3.2 cm spacing even at 5.5 m!)
 PANO_STEP_DEG = 360.0 / PANO_RAYS
@@ -174,6 +179,9 @@ class RamuVirtualLiDAR(Node):
         self._last_flow_px = 0.0
         self._last_enc_spd = 0.0
         self._last_flow_vecs = []
+        self._last_hfov_deg = PORTRAIT_HFOV_DEG
+        self._last_lens = "main"
+        self._pano_buckets = {}  # sector_idx (0..7) -> dict(yaw_deg, img, open_m, gap_w_m, sun_frac, blocked)
 
         # 720-bin (0.5 deg) Cosine-Weighted World Panoramic Ring
         self._ring_lock = threading.Lock()
@@ -194,6 +202,58 @@ class RamuVirtualLiDAR(Node):
         self.ring_range_wsum.fill(0.0)
         self.ring_weight_sum.fill(0.0)
         self.ring_max_w.fill(0.0)
+        self._pano_buckets = {}
+
+    def _save_pano_strip_and_query_vlm(self):
+        tiles = [self._pano_buckets[k] for k in sorted(self._pano_buckets.keys())]
+        if len(tiles) < 3:
+            return
+        try:
+            tile_dir = "/tmp/ramu_pano_tiles"
+            os.makedirs(tile_dir, exist_ok=True)
+            meta_tiles = []
+            tw, th = 220, 165
+            cols = 4 if len(tiles) <= 8 else 6
+            rows = (len(tiles) + cols - 1) // cols
+            sheet = np.full((rows * th, cols * tw, 3), 18, dtype=np.uint8)
+            for idx, td in enumerate(tiles):
+                yd = td["yaw_deg"]
+                im = td["img"]
+                open_m = td["open_m"]
+                gap_w = td["gap_w_m"]
+                sun_f = td["sun_frac"]
+                blk = td["blocked"]
+                r, c = divmod(idx, cols)
+                tpath = os.path.join(tile_dir, f"tile_{idx}.jpg")
+                cv2.imwrite(tpath, cv2.resize(im, (336, 252), interpolation=cv2.INTER_AREA), [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+                meta_tiles.append({
+                    "idx": idx,
+                    "yaw_deg": round(yd % 360.0, 1),
+                    "open_m": round(float(open_m), 2),
+                    "gap_w_m": round(float(gap_w), 2),
+                    "sun_frac": round(float(sun_f), 3),
+                    "blocked": blk,
+                    "path": tpath,
+                })
+                rs = cv2.resize(im, (tw, th), interpolation=cv2.INTER_AREA)
+                cv2.rectangle(rs, (0, 0), (218, 26), (0, 0, 0), -1)
+                tag = f"{int(round(yd)) % 360}d {open_m:.1f}m w{gap_w:.1f}"
+                cv2.putText(rs, tag, (5, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 235, 255), 1, cv2.LINE_AA)
+                sheet[r * th:(r + 1) * th, c * tw:(c + 1) * tw] = rs
+            tmp = PANO_STRIP_PATH + ".tmp.jpg"
+            cv2.imwrite(tmp, sheet, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+            os.replace(tmp, PANO_STRIP_PATH)
+            tmp_m = os.path.join(tile_dir, "meta.tmp.json")
+            with open(tmp_m, "w") as f:
+                json.dump({"ts": round(time.time(), 2), "tiles": meta_tiles}, f)
+            os.replace(tmp_m, os.path.join(tile_dir, "meta.json"))
+            if os.path.exists(VLM_PILOT_SCRIPT):
+                threading.Thread(
+                    target=lambda: subprocess.run(["python3", VLM_PILOT_SCRIPT], timeout=20, check=False),
+                    daemon=True,
+                ).start()
+        except Exception:
+            pass
 
     def on_sweep_mode(self, msg: String):
         mode = (msg.data or "").strip().upper()
@@ -219,6 +279,7 @@ class RamuVirtualLiDAR(Node):
                     self.wall_init_sent += 1
                     self.commit_pano_pending = False
                     self.get_logger().info(f"COMMIT_PANO published {ring_fill}/1080 rays atomically to slam_toolbox!")
+                    self._save_pano_strip_and_query_vlm()
             elif mode in ("PANO_ONLY", "STATIONARY"):
                 self.sweep_mode = mode
                 if mode == "PANO_ONLY":
@@ -283,9 +344,21 @@ class RamuVirtualLiDAR(Node):
         mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
         std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
-        # Portrait DepthPro2-S (224x288 FP32 ONNX, ~1.8x faster than DAV2 on CPU, native metric inv-depth)
-        if h >= w and self.dp2_sess is not None:
+        cam_lens = "main"
+        try:
+            if os.path.exists("/tmp/ramu_cam_lens.txt"):
+                with open("/tmp/ramu_cam_lens.txt", "r") as f:
+                    v = f.read().strip().lower()
+                    if v in ("main", "ultra"):
+                        cam_lens = v
+        except Exception:
+            pass
+        self._last_lens = cam_lens
+
+        # Portrait DepthPro2-S (only on main 1x lens when RAMU_DEPTH_MODEL=dp2s)
+        if h >= w and cam_lens == "main" and self.dp2_sess is not None:
             hfov_deg = PORTRAIT_HFOV_DEG
+            self._last_hfov_deg = hfov_deg
             img = cv2.resize(rgb, (224, 288), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
             x = np.transpose((img - mean) / std, (2, 0, 1))[None, :, :, :]
             inv_depth = np.squeeze(self.dp2_sess.run(None, {self.dp2_in: x})[0]).astype(np.float32)
@@ -293,13 +366,14 @@ class RamuVirtualLiDAR(Node):
             depth_m = np.clip(f_norm / np.maximum(inv_depth, 1e-4), 0.10, 20.0)
             return depth_m, hfov_deg, "dp2s"
 
-        # Fallback: Depth-Anything-V2 Metric Indoor (landscape or RAMU_DEPTH_MODEL=dav2)
+        # Depth-Anything-V2 Metric Indoor (auto-scales HFOV for portrait/landscape & 1x/0.5x ultrawide!)
         if h >= w:
             tw, th = (294, 392) if hires else (252, 336)
-            hfov_deg = PORTRAIT_HFOV_DEG
+            hfov_deg = ULTRA_PORTRAIT_HFOV_DEG if cam_lens == "ultra" else PORTRAIT_HFOV_DEG
         else:
             tw, th = (392, 294) if hires else (336, 252)
-            hfov_deg = LANDSCAPE_HFOV_DEG
+            hfov_deg = ULTRA_LANDSCAPE_HFOV_DEG if cam_lens == "ultra" else LANDSCAPE_HFOV_DEG
+        self._last_hfov_deg = hfov_deg
 
         img = cv2.resize(rgb, (tw, th), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
         x = np.transpose((img - mean) / std, (2, 0, 1))[None, :, :, :]
@@ -513,6 +587,8 @@ class RamuVirtualLiDAR(Node):
             flow_vecs = []
             if self._prev_gray is not None and enc_speed >= 0.06:
                 pts = cv2.goodFeaturesToTrack(self._prev_gray, maxCorners=40, qualityLevel=0.04, minDistance=10)
+                slip_hit = False
+                measured_flow = False
                 if pts is not None and len(pts) >= 8:
                     nxt, st, _ = cv2.calcOpticalFlowPyrLK(self._prev_gray, roi_gray, pts, None)
                     good_mask = (st.flatten() == 1) if st is not None else np.zeros(len(pts), dtype=bool)
@@ -525,17 +601,26 @@ class RamuVirtualLiDAR(Node):
                             (float(a[0]) / 160.0, float(a[1] + 10.0) / 120.0, float(b[0]) / 160.0, float(b[1] + 10.0) / 120.0)
                             for a, b in zip(p0[:20], p1[:20])
                         ]
-                        if med_flow < 0.75:
-                            self._slip_streak += 1
-                            if self._slip_streak >= 3 and (now - self._last_slip_pub_ts) >= 4.0:
-                                self.slip_pub.publish(Bool(data=True))
-                                self._last_slip_pub_ts = now
-                                self._slip_streak = 0
-                                self.get_logger().warn(
-                                    f"WHEEL_SLIP DETECTED! enc_spd={enc_speed:.2f} m/s but cam_flow={med_flow:.2f} px!"
-                                )
-                        else:
+                        measured_flow = True
+                        slip_hit = (enc_speed >= 0.08 and med_flow < 1.35)
+                if not measured_flow and enc_speed >= 0.12:
+                    # Blank-wall fallback: catch grinding when <8 optical-flow corners exist!
+                    mad = float(np.mean(np.abs(roi_gray.astype(np.float32) - self._prev_gray.astype(np.float32))))
+                    med_flow = mad
+                    measured_flow = True
+                    slip_hit = (mad < 2.0)
+                if measured_flow:
+                    if slip_hit:
+                        self._slip_streak += 1
+                        if self._slip_streak >= 2 and (now - self._last_slip_pub_ts) >= 3.5:
+                            self.slip_pub.publish(Bool(data=True))
+                            self._last_slip_pub_ts = now
                             self._slip_streak = 0
+                            self.get_logger().warn(
+                                f"WHEEL_SLIP DETECTED! enc_spd={enc_speed:.2f} m/s but cam_flow={med_flow:.2f}!"
+                            )
+                    else:
+                        self._slip_streak = max(0, self._slip_streak - 1)
             else:
                 self._slip_streak = 0
             self._last_flow_px = med_flow
@@ -644,6 +729,41 @@ class RamuVirtualLiDAR(Node):
                 if is_stationary:
                     self.stitch_seq += 1
                     self.stitch_pub.publish(Int32(data=self.stitch_seq))
+                    yd = math.degrees(oyaw) % 360.0
+                    sector = int(((yd + 22.5) % 360.0) // 45.0)
+                    fin_r = [float(r) for r in fov_wall if math.isfinite(r)]
+                    open_m = float(np.percentile(fin_r, 85)) if fin_r else 0.0
+                    # Estimate widest open passage (>= 2.0 m) across the forward rays
+                    best_run = 0
+                    cur_run = 0
+                    for rv in fov_wall:
+                        if math.isfinite(rv) and rv >= 2.0:
+                            cur_run += 1
+                            if cur_run > best_run:
+                                best_run = cur_run
+                        else:
+                            cur_run = 0
+                    gap_ang_rad = math.radians(best_run * PANO_STEP_DEG)
+                    gap_w_m = 2.0 * 2.0 * math.sin(min(math.pi * 0.45, gap_ang_rad * 0.5))
+                    # Detect blown-out outdoor balcony sunlight in top 65% of frame
+                    hsv_top = cv2.cvtColor(frame[: int(frame.shape[0] * 0.65), :], cv2.COLOR_BGR2HSV)
+                    sun_frac = float(np.mean((hsv_top[:, :, 2] >= 238) & (hsv_top[:, :, 1] <= 45)))
+                    # Check if close furniture/person sits in front-center path
+                    blk_lbl = ""
+                    for d_item in self.last_dets:
+                        lbl = str(d_item.get("label", "")).lower()
+                        dm = float(d_item.get("dist_m", 9.9))
+                        if lbl in ("person", "chair", "couch", "bed", "dining table") and dm < 1.55:
+                            blk_lbl = f"{lbl}({dm:.1f}m)"
+                            break
+                    self._pano_buckets[sector] = {
+                        "yaw_deg": yd,
+                        "img": frame.copy(),
+                        "open_m": open_m,
+                        "gap_w_m": gap_w_m,
+                        "sun_frac": sun_frac,
+                        "blocked": blk_lbl,
+                    }
 
                 # Rotate stitched 720-ray world ring into current robot base_footprint (-180.0..+179.5 deg)
                 shift = int(round(math.degrees(oyaw2) / PANO_STEP_DEG))
@@ -758,7 +878,7 @@ class RamuVirtualLiDAR(Node):
                     )
                     cv2.putText(
                         hvis,
-                        f"fl:{self._last_flow_px:.1f} e:{self._last_enc_spd:.2f} sl:{self._slip_streak}/3 s:{eff_scale:.2f}",
+                        f"fl:{self._last_flow_px:.1f} e:{self._last_enc_spd:.2f} sl:{self._slip_streak}/2 s:{eff_scale:.2f}",
                         (5, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (80, 235, 255), 1, cv2.LINE_AA,
                     )
                     tmp_d = "/tmp/ramu_debug_depth.tmp.jpg"
@@ -769,6 +889,8 @@ class RamuVirtualLiDAR(Node):
                         "mode": cur_mode,
                         "model": depth_backend,
                         "res": f"{dw}x{dh}",
+                        "hfov_deg": round(self._last_hfov_deg, 1),
+                        "lens": self._last_lens,
                         "scale": round(eff_scale, 3),
                         "scale_n": self.scale_samples,
                         "pano_fill": ring_fill,

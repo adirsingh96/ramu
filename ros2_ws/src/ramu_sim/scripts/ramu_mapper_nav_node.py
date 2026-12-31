@@ -55,8 +55,8 @@ FRONTIER_SAFE_K = 13        # 30 cm sweep-stop wall clearance (was 17 = 40 cm ->
 FRONTIER_MAX_ABS_M = 15.0   # was 5.5 m -> silently dropped frontiers deeper than 5.5 m (Run #6 map = 13.35 m long)
 GAIN_RADIUS_CELLS = 20      # 1.0 m information-gain window
 GAIN_NORM_CELLS = 400.0     # ~1 m^2 of unknown doubles a frontier's score
-FRONTIER_MIN_GAIN = 40.0    # >= 0.10 m^2 of real unseen space -> NEVER revisit already-mapped rooms!
-SWEEP_ON_PROGRESS_M = 1.25  # If Nav2 aborts >=1.25 m from prior sweeps, scan 360° right there!
+FRONTIER_MIN_GAIN = 180.0   # >= 0.45 m^2 of real unseen room -> skips tiny box/chair shadows!
+SWEEP_ON_PROGRESS_M = 1.85  # Skip redundant sweeps inside already-mapped room (was 1.25 m)!
 
 
 def yaw_from_quat(q):
@@ -170,16 +170,20 @@ def regularize_walls(grid: np.ndarray) -> tuple:
     return clean_occ, continuous_occ
 
 
-def strip_interior_ghosts(occ: np.ndarray, unk: np.ndarray, max_area: int = 10) -> np.ndarray:
-    """Remove tiny isolated AI-depth ghost slivers completely surrounded by free floor (>15 cm from unknown)."""
+def strip_interior_ghosts(occ: np.ndarray, unk: np.ndarray, max_area: int = 30, min_interior_frac: float = 0.70) -> np.ndarray:
+    """Remove isolated AI-depth ghost slivers mostly surrounded by open white floor (>15 cm from unknown)."""
     if occ.size == 0:
         return occ
     near_unk = cv2.dilate(unk.astype(np.uint8), np.ones((7, 7), dtype=np.uint8)) > 0
     n_l, lbls, stats, _ = cv2.connectedComponentsWithStats(occ.astype(np.uint8), connectivity=8)
     out = occ.astype(np.uint8).copy()
     for i in range(1, n_l):
-        if int(stats[i, cv2.CC_STAT_AREA]) <= max_area and not np.any((lbls == i) & near_unk):
-            out[lbls == i] = 0
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area <= max_area:
+            m = (lbls == i)
+            in_frac = float(np.count_nonzero(m & (~near_unk))) / float(max(1, area))
+            if in_frac >= min_interior_frac:
+                out[m] = 0
     return out
 
 
@@ -237,9 +241,12 @@ class RamuSlamNavBridge(Node):
         self.stitch_seq = 0
         self.explore_start_ts = 0.0
         self.scanned_viewpoints = []
+        self.visited_trail = []
         self.tried_frontiers = []
         self.frontier_fails = []
+        self.stall_zones = []
         self.goal_abort_counts = {}
+        self.goal_abort_poses = {}
         self.deferred_frontiers = []
         self.hub_retreat_count = 0
         self.goal_gain = 0.0
@@ -295,18 +302,45 @@ class RamuSlamNavBridge(Node):
         m.data = mode
         self.mode_pub.publish(m)
 
+    def _carve_visited_trail(self, occ_u8: np.ndarray, free_u8: np.ndarray, ox: float, oy: float, res: float, h: int, w: int):
+        """Pillar 1: Physically guarantee every driven corridor/doorway (25 cm radius) stays OPEN in /map_clean & BFS!"""
+        pts = list(self.visited_trail)
+        if self.have_odom:
+            pts.append((self.rx, self.ry))
+        if not pts:
+            return
+        r_cells = max(3, int(round(0.25 / max(res, 1e-4))))
+        prev_px = None
+        prev_w = None
+        for wx, wy in pts:
+            gx = int(math.floor((wx - ox) / res))
+            gy = int(math.floor((wy - oy) / res))
+            if 0 <= gx < w and 0 <= gy < h:
+                cv2.circle(free_u8, (gx, gy), r_cells, 1, -1)
+                cv2.circle(occ_u8, (gx, gy), r_cells, 0, -1)
+                if prev_px is not None and math.hypot(wx - prev_w[0], wy - prev_w[1]) < 0.55:
+                    cv2.line(free_u8, prev_px, (gx, gy), 1, thickness=r_cells * 2)
+                    cv2.line(occ_u8, prev_px, (gx, gy), 0, thickness=r_cells * 2)
+                prev_px = (gx, gy)
+                prev_w = (wx, wy)
+            else:
+                prev_px = None
+                prev_w = None
+
     def on_slam_map(self, msg: OccupancyGrid):
         self.slam_map = msg
         w, h = msg.info.width, msg.info.height
         if w < 3 or h < 3:
             self.clean_map_pub.publish(msg)
             return
+        ox, oy, res = msg.info.origin.position.x, msg.info.origin.position.y, msg.info.resolution
         grid = np.asarray(msg.data, dtype=np.int16).reshape((h, w))
         raw_free = ((grid >= 0) & (grid < 25)).astype(np.uint8)
         unk = (grid == -1).astype(np.uint8)
         clean_occ, _ = regularize_walls(grid)
-        occ_clean = strip_interior_ghosts(clean_occ, unk, max_area=10)
+        occ_clean = strip_interior_ghosts(clean_occ, unk, max_area=30)
         solid_free = cv2.morphologyEx(raw_free, cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8))
+        self._carve_visited_trail(occ_clean, solid_free, ox, oy, res, h, w)
         out_grid = np.full((h, w), -1, dtype=np.int8)
         out_grid[solid_free > 0] = 0
         out_grid[occ_clean > 0] = 100
@@ -379,6 +413,14 @@ class RamuSlamNavBridge(Node):
                 self.no_frontier_streak = 0
                 if self.goal_xy is not None and math.hypot(self.rx - self.goal_xy[0], self.ry - self.goal_xy[1]) < 1.80:
                     self._record_failed_goal(self.goal_xy[0], self.goal_xy[1])
+                self.stall_zones.append((self.rx, self.ry, now + 120.0))
+                # Never throw away a nearly-complete sweep (>=600 rays or >=65% done) on a late corner bump!
+                if self.sweep_active and self.sweep_step_idx >= max(3, self.sweep_total_stops - 4):
+                    self._pub_sweep_mode("COMMIT_PANO")
+                    self.scanned_viewpoints.append((self.rx, self.ry))
+                    self.get_logger().info(
+                        f"BUMPER_HIT late in sweep ({self.sweep_step_idx}/{self.sweep_total_stops}) -> COMMIT_PANO saved before backoff!"
+                    )
                 self.sweep_active = False
                 self.cancel_nav2("BUMPER_ESCAPE")
                 # Short 12 cm straight backoff un-presses the bumper cleanly off the wall, then chains into a 180° turn!
@@ -416,7 +458,13 @@ class RamuSlamNavBridge(Node):
             self.last_pullout_ts = now
             self.nav_state = f"SLIP_ESCAPE_{side_dir.upper()}"
         else:
-            self.explore_wait_until = now + 1.5
+            self.pullout_active = True
+            self.pullout_dir = "back"
+            self.pullout_vel = (-0.14, 0.0)
+            self.pullout_origin_xy = (self.odom_x, self.odom_y)
+            self.pullout_deadline = now + 1.4
+            self.last_pullout_ts = now
+            self.nav_state = "SLIP_BACKOFF_TURN180"
 
     def on_aruco(self, msg: PoseStamped):
         if not self.have_odom:
@@ -486,8 +534,23 @@ class RamuSlamNavBridge(Node):
     def on_nav2_plan(self, msg: Path):
         self.nav2_plan_pts = [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
 
-    def start_panoramic_sweep(self, stops: int = 12):
-        """Event-driven zero-blur 720-ray 360-deg Virtual-LiDAR sweep (2 high-res scans per 45° stop)."""
+    def _recommended_sweep_stops(self) -> int:
+        try:
+            if os.path.exists("/tmp/ramu_debug_stats.json"):
+                with open("/tmp/ramu_debug_stats.json", "r") as f:
+                    hfov = float(json.load(f).get("hfov_deg", 32.8))
+                if hfov >= 90.0:
+                    return 4   # 0.5x Ultrawide Landscape (~10 s/room!)
+                if hfov >= 54.0:
+                    return 8   # 1x Landscape 68.5° (45° step, ~28 s/room, ZERO pie-slice wedges!)
+        except Exception:
+            pass
+        return 12              # 1x Portrait 32.8° (gap-free fallback)
+
+    def start_panoramic_sweep(self, stops: int = None):
+        """Event-driven zero-blur 1080-ray 360-deg Virtual-LiDAR sweep (adaptive stop count from live HFOV)."""
+        if stops is None:
+            stops = self._recommended_sweep_stops()
         self._pub_sweep_mode("RESET_RING")
         self.sweep_active = True
         self.sweep_total_stops = stops
@@ -520,6 +583,11 @@ class RamuSlamNavBridge(Node):
             self.rx = self.mo_x + (c * self.odom_x - s * self.odom_y)
             self.ry = self.mo_y + (s * self.odom_x + c * self.odom_y)
             self.ryaw = wrap_angle(self.mo_yaw + self.odom_yaw)
+        if self.have_odom and not self.bumper_hit:
+            if not self.visited_trail or math.hypot(self.rx - self.visited_trail[-1][0], self.ry - self.visited_trail[-1][1]) >= 0.10:
+                self.visited_trail.append((self.rx, self.ry))
+                if len(self.visited_trail) > 2500:
+                    self.visited_trail = self.visited_trail[-2500:]
 
         # 2a) 180° doorway-turn escape (breaks left<->right oscillation in tight pockets!)
         if self.turn180_active:
@@ -532,15 +600,22 @@ class RamuSlamNavBridge(Node):
                     (math.hypot(self.rx - vx, self.ry - vy) for vx, vy in self.scanned_viewpoints),
                     default=99.0,
                 )
-                if self.exploring and not self.bumper_hit and min_vp >= SWEEP_ON_PROGRESS_M:
+                min_clear = min(
+                    self.phys_clear.get("fwd", 0.0),
+                    self.phys_clear.get("left", 0.0),
+                    self.phys_clear.get("right", 0.0),
+                )
+                if self.exploring and not self.bumper_hit and min_vp >= SWEEP_ON_PROGRESS_M and min_clear >= 0.45:
                     self.get_logger().info(
-                        f"180° escape complete & {min_vp:.2f} m from prior sweeps -> Sweep-on-Progress 360°!"
+                        f"180° escape complete & {min_vp:.2f} m from prior sweeps (clear={min_clear:.2f}m) -> Sweep-on-Progress 360°!"
                     )
-                    self.start_panoramic_sweep(stops=12)
+                    self.start_panoramic_sweep()
                 else:
                     self.explore_wait_until = now + 0.5
                     self.nav_state = "AUTO_EXPLORING" if self.exploring else "IDLE"
-                    self.get_logger().info("180° doorway-turn escape COMPLETE!")
+                    self.get_logger().info(
+                        f"180° doorway-turn escape COMPLETE (clear={min_clear:.2f}m -> drive out before sweeping)!"
+                    )
             else:
                 cmd = Twist()
                 wz = max(-0.55, min(0.55, 1.3 * err))
@@ -588,7 +663,7 @@ class RamuSlamNavBridge(Node):
                     self.get_logger().info(
                         f"Sweep-on-Progress: {min_vp:.2f} m from prior sweeps -> scanning 360° here!"
                     )
-                    self.start_panoramic_sweep(stops=12)
+                    self.start_panoramic_sweep()
                 else:
                     self.explore_wait_until = now + 0.6
                     self.nav_state = "AUTO_EXPLORING" if self.exploring else "IDLE"
@@ -682,9 +757,12 @@ class RamuSlamNavBridge(Node):
             self.dock_world = None
             self.semantic_tags = []
             self.scanned_viewpoints = []
+            self.visited_trail = [(self.rx, self.ry)] if self.have_odom else []
             self.tried_frontiers = []
             self.frontier_fails = []
+            self.stall_zones = []
             self.goal_abort_counts = {}
+            self.goal_abort_poses = {}
             self.deferred_frontiers = []
             self.hub_retreat_count = 0
             self.goal_gain = 0.0
@@ -717,7 +795,7 @@ class RamuSlamNavBridge(Node):
         elif cmd == "scan360":
             self.exploring = False
             self.cancel_nav2("360_SCAN")
-            self.start_panoramic_sweep(stops=12)
+            self.start_panoramic_sweep()
         elif cmd == "explore":
             if self.exploring and (time.time() - self.explore_start_ts) < 5.0:
                 return
@@ -725,9 +803,12 @@ class RamuSlamNavBridge(Node):
             self.cancel_nav2("AUTO_EXPLORING")
             self.exploring = True
             self.scanned_viewpoints = []
+            self.visited_trail = [(self.rx, self.ry)] if self.have_odom else []
             self.tried_frontiers = []
             self.frontier_fails = []
+            self.stall_zones = []
             self.goal_abort_counts = {}
+            self.goal_abort_poses = {}
             self.deferred_frontiers = []
             self.hub_retreat_count = 0
             self.goal_gain = 0.0
@@ -738,7 +819,7 @@ class RamuSlamNavBridge(Node):
             self._pub_sweep_mode("PANO_ONLY")
             # Always start Auto-Explore with a full 1080-ray 360° panoramic sweep so all 4 walls
             # & doorways around Ramu are mapped before Nav2 picks its first frontier!
-            self.start_panoramic_sweep(stops=12)
+            self.start_panoramic_sweep()
         elif cmd == "goal":
             self.exploring = False
             self.sweep_active = False
@@ -754,11 +835,13 @@ class RamuSlamNavBridge(Node):
         ox, oy = info.origin.position.x, info.origin.position.y
         grid = np.asarray(self.slam_map.data, dtype=np.int16).reshape((h, w))
 
-        free = (cv2.morphologyEx(((grid >= 0) & (grid < 25)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8)) > 0)
+        free_u8 = cv2.morphologyEx(((grid >= 0) & (grid < 25)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8))
         unk = (grid == -1)
-        # Use despeckled + ghost-stripped walls so stray floor specks & depth ghosts NEVER pinch doorways!
+        # Use despeckled + ghost-stripped walls + Pillar-1 carved driven trail so NO doorway seals behind Ramu!
         clean_occ, _ = regularize_walls(grid)
-        clean_occ = strip_interior_ghosts(clean_occ, unk, max_area=10)
+        clean_occ = strip_interior_ghosts(clean_occ, unk, max_area=30)
+        self._carve_visited_trail(clean_occ, free_u8, ox, oy, res, h, w)
+        free = (free_u8 > 0)
 
         # Inflate walls by 4 cells (20 cm radius) for reachability BFS so 70-80 cm doorways stay connected!
         # Keep FRONTIER_SAFE_K = 13 (30 cm) for actual sweep-stop wall clearance.
@@ -768,84 +851,122 @@ class RamuSlamNavBridge(Node):
         rgx = max(0, min(w - 1, int(math.floor((self.rx - ox) / res))))
         rgy = max(0, min(h - 1, int(math.floor((self.ry - oy) / res))))
         num_p, reach_lbls, p_stats, _ = cv2.connectedComponentsWithStats(passable, connectivity=8)
+        big_passable = np.zeros_like(passable)
+        for cid in range(1, num_p):
+            if int(p_stats[cid, cv2.CC_STAT_AREA]) >= 80:
+                big_passable[reach_lbls == cid] = 1
         robot_comp = int(reach_lbls[rgy, rgx])
         if robot_comp == 0 or int(p_stats[robot_comp, cv2.CC_STAT_AREA]) < 80:
-            big_mask = np.zeros_like(passable)
-            for cid in range(1, num_p):
-                if int(p_stats[cid, cv2.CC_STAT_AREA]) >= 80:
-                    big_mask[reach_lbls == cid] = 1
-            cand_mask = big_mask if int(np.count_nonzero(big_mask)) > 0 else passable
+            cand_mask = big_passable if int(np.count_nonzero(big_passable)) > 0 else passable
             ys, xs = np.where(cand_mask > 0)
             if len(xs) > 0:
                 dists_sq = (xs - rgx) ** 2 + (ys - rgy) ** 2
                 idx = int(np.argmin(dists_sq))
                 if dists_sq[idx] <= 24 ** 2:
                     robot_comp = int(reach_lbls[int(ys[idx]), int(xs[idx])])
-        reachable = (reach_lbls == robot_comp) if robot_comp > 0 else (passable > 0)
+        primary_reach = (reach_lbls == robot_comp) if robot_comp > 0 else (passable > 0)
+        all_reach = (big_passable > 0) if int(np.count_nonzero(big_passable)) > 0 else (passable > 0)
 
-        # Require 30 cm clearance (6 cells) at sweep stops. 40 cm (17x17) was audited on the Run #7 map to
-        # erase 55% of reachable frontier cells (515 -> 232) incl. corridor/doorway entrances, leaving 1 goal.
+        # Require 30 cm clearance (6 cells) at sweep stops.
         k_safe = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (FRONTIER_SAFE_K, FRONTIER_SAFE_K))
         unsafe = cv2.dilate(clean_occ, k_safe)
         k3 = np.ones((3, 3), np.uint8)
-        frontier = (reachable & (cv2.dilate(unk.astype(np.uint8), k3) > 0) & (unsafe == 0)).astype(np.uint8)
+        unk_edge = (cv2.dilate(unk.astype(np.uint8), k3) > 0) & (unsafe == 0)
 
-        # Information gain: unknown cells within ~1 m of each frontier point. An opening into an unseen room
-        # has far more unknown space behind it than a furniture shadow in an already-scanned room.
+        # Information gain: unknown cells within ~1 m of each frontier point.
         gain_map = cv2.boxFilter(unk.astype(np.float32), -1, (2 * GAIN_RADIUS_CELLS + 1, 2 * GAIN_RADIUS_CELLS + 1),
                                  normalize=False, borderType=cv2.BORDER_CONSTANT)
 
         now_ts = time.time()
         self.deferred_frontiers = [(x, y, t) for (x, y, t) in self.deferred_frontiers if t > now_ts]
+        self.stall_zones = [(x, y, t) for (x, y, t) in self.stall_zones if t > now_ts]
+        vlm_best_deg = None
+        vlm_open_degs = []
+        vlm_avoid_degs = []
+        vlm_reason = ""
+        try:
+            if os.path.exists("/tmp/ramu_vlm_advice.json"):
+                with open("/tmp/ramu_vlm_advice.json", "r") as f:
+                    adv = json.load(f)
+                if (now_ts - float(adv.get("ts", 0.0))) < 120.0:
+                    vlm_best_deg = adv.get("best_yaw_deg")
+                    vlm_open_degs = adv.get("open_yaws_deg") or []
+                    vlm_avoid_degs = adv.get("avoid_yaws_deg") or []
+                    vlm_reason = adv.get("reason", "")
+        except Exception:
+            pass
 
-        num_lbls, labels, stats, centroids = cv2.connectedComponentsWithStats(frontier, connectivity=8)
-        for allow_deferred in (False, True):
-            if allow_deferred:
-                if not self.deferred_frontiers:
-                    break
-                self.get_logger().info("Re-opening deferred high-gain frontiers!")
-                self.deferred_frontiers = []
-            best_pt = None
-            best_score = -1e9
-            best_gain = 0.0
-            for lbl in range(1, num_lbls):
-                area = int(stats[lbl, cv2.CC_STAT_AREA])
-                if area < 3:
-                    continue
-                cx_g, cy_g = centroids[lbl]
-                wx = ox + (cx_g + 0.5) * res
-                wy = oy + (cy_g + 0.5) * res
-                if abs(wx) > FRONTIER_MAX_ABS_M or abs(wy) > FRONTIER_MAX_ABS_M:
-                    continue
-                d = math.hypot(wx - self.rx, wy - self.ry)
-                if d < 0.45:
-                    continue
-                if any(math.hypot(wx - tx, wy - ty) < 0.85 for tx, ty in self.tried_frontiers):
-                    continue
-                if not allow_deferred and any(math.hypot(wx - dx, wy - dy) < 0.85 for dx, dy, _ in self.deferred_frontiers):
-                    continue
-                if any(math.hypot(wx - vx, wy - vy) < 1.20 for vx, vy in self.scanned_viewpoints):
-                    continue
-                ys, xs = np.where(labels == lbl)
-                dists = (xs - cx_g) ** 2 + (ys - cy_g) ** 2
-                idx = int(np.argmin(dists))
-                wx = ox + (float(xs[idx]) + 0.5) * res
-                wy = oy + (float(ys[idx]) + 0.5) * res
-                gain = float(gain_map[int(ys[idx]), int(xs[idx])])
-                if gain < FRONTIER_MIN_GAIN:
-                    continue
-                score = min(area, 60) * (1.0 + gain / GAIN_NORM_CELLS) / (d + 0.6)
-                if score > best_score:
-                    best_score = score
-                    best_pt = (wx, wy)
-                    best_gain = gain
-            if best_pt is not None:
-                self.goal_gain = best_gain
-                self.get_logger().info(
-                    f"Picked BFS-reachable frontier -> ({best_pt[0]:.2f}, {best_pt[1]:.2f}) "
-                    f"gain={best_gain:.0f} unk cells score={best_score:.1f}"
-                )
-                return best_pt
+        # Pillar 2: Search primary island first, then cross-island fallback so NO open corridor is ever dropped!
+        for reach_tag, reach_mask in (("primary", primary_reach), ("cross_island", all_reach)):
+            frontier = (reach_mask & unk_edge).astype(np.uint8)
+            num_lbls, labels, stats, centroids = cv2.connectedComponentsWithStats(frontier, connectivity=8)
+            for allow_deferred in (False, True):
+                if allow_deferred:
+                    if not self.deferred_frontiers:
+                        break
+                    self.get_logger().info("Re-opening deferred high-gain frontiers!")
+                    self.deferred_frontiers = []
+                best_pt = None
+                best_score = -1e9
+                best_gain = 0.0
+                for lbl in range(1, num_lbls):
+                    area = int(stats[lbl, cv2.CC_STAT_AREA])
+                    if area < 3:
+                        continue
+                    cx_g, cy_g = centroids[lbl]
+                    wx = ox + (cx_g + 0.5) * res
+                    wy = oy + (cy_g + 0.5) * res
+                    if abs(wx) > FRONTIER_MAX_ABS_M or abs(wy) > FRONTIER_MAX_ABS_M:
+                        continue
+                    d = math.hypot(wx - self.rx, wy - self.ry)
+                    if d < 0.45:
+                        continue
+                    if any(math.hypot(wx - tx, wy - ty) < 0.85 for tx, ty in self.tried_frontiers):
+                        continue
+                    if not allow_deferred and any(math.hypot(wx - dx, wy - dy) < 0.85 for dx, dy, _ in self.deferred_frontiers):
+                        continue
+                    ys, xs = np.where(labels == lbl)
+                    dists = (xs - cx_g) ** 2 + (ys - cy_g) ** 2
+                    idx = int(np.argmin(dists))
+                    wx = ox + (float(xs[idx]) + 0.5) * res
+                    wy = oy + (float(ys[idx]) + 0.5) * res
+                    gain = float(gain_map[int(ys[idx]), int(xs[idx])])
+                    if gain < FRONTIER_MIN_GAIN:
+                        continue
+                    # Doorways (>=450 gain) stay active down to 1.10 m from prior sweeps; small pockets skip within 1.65 m
+                    vp_skip_m = 1.10 if gain >= 450.0 else 1.65
+                    if any(math.hypot(wx - vx, wy - vy) < vp_skip_m for vx, vy in self.scanned_viewpoints):
+                        continue
+                    # Doorway-First scoring: big unseen room openings massively outrank nearby clutter shadows!
+                    score = ((gain / 300.0) ** 1.6) * min(area, 40) / (d + 1.5)
+                    if any(math.hypot(wx - sx, wy - sy) < 0.65 for sx, sy, _ in self.stall_zones):
+                        score *= 0.25
+                    if vlm_best_deg is not None or vlm_open_degs or vlm_avoid_degs:
+                        fdeg = math.degrees(math.atan2(wy - self.ry, wx - self.rx)) % 360.0
+                        if vlm_best_deg is not None:
+                            diff_b = min(abs(fdeg - vlm_best_deg), 360.0 - abs(fdeg - vlm_best_deg))
+                            if diff_b <= 35.0:
+                                score *= 3.2
+                        elif any(min(abs(fdeg - od), 360.0 - abs(fdeg - od)) <= 35.0 for od in vlm_open_degs):
+                            score *= 2.6
+                        for ad in vlm_avoid_degs:
+                            diff_a = min(abs(fdeg - ad), 360.0 - abs(fdeg - ad))
+                            if diff_a <= 25.0:
+                                score *= 0.15
+                                break
+                    if score > best_score:
+                        best_score = score
+                        best_pt = (wx, wy)
+                        best_gain = gain
+                if best_pt is not None:
+                    self.goal_gain = best_gain
+                    tag = f" [VLM: {vlm_reason}]" if vlm_reason else ""
+                    island_tag = " [CROSS-ISLAND]" if reach_tag == "cross_island" else ""
+                    self.get_logger().info(
+                        f"Picked doorway-first frontier{island_tag} -> ({best_pt[0]:.2f}, {best_pt[1]:.2f}) "
+                        f"gain={best_gain:.0f} unk cells score={best_score:.1f}{tag}"
+                    )
+                    return best_pt
 
         # No real unmapped frontier left (>= 40 unknown cells) -> finish cleanly (ZERO already-mapped room ping-pong!)
         return None
@@ -871,19 +992,37 @@ class RamuSlamNavBridge(Node):
                 self.goal_prog_ts = now
             stall_s = now - self.goal_prog_ts
             total_s = now - self.goal_start_ts
-            if stall_s >= 25.0 or total_s >= 65.0:
+            if stall_s >= 25.0 or total_s >= 140.0:
                 g = self.goal_xy
                 tag = f"STALL_{stall_s:.0f}S" if stall_s >= 25.0 else f"TIMEOUT_{total_s:.0f}S"
                 self.get_logger().warn(f"Goal watchdog {tag} on {g} -> cancelling & moving on!")
                 self.cancel_nav2("GOAL_STALLED")
                 if g is not None:
-                    self.tried_frontiers.append(g)
+                    gkey = (round(g[0] * 2.0), round(g[1] * 2.0))
+                    prev_poses = self.goal_abort_poses.get(gkey, [])
+                    is_distinct_spot = all(math.hypot(self.rx - px, self.ry - py) >= 0.90 for px, py in prev_poses)
+                    if is_distinct_spot or self.goal_gain < 300.0:
+                        prev_poses.append((self.rx, self.ry))
+                        self.goal_abort_poses[gkey] = prev_poses
+                        cnt = self.goal_abort_counts.get(gkey, 0) + 1
+                        self.goal_abort_counts[gkey] = cnt
+                    else:
+                        cnt = self.goal_abort_counts.get(gkey, 1)
+                    max_aborts = 4 if self.goal_gain >= 300.0 else 2
+                    if self.goal_gain >= 300.0 and cnt < max_aborts:
+                        if not any(math.hypot(g[0] - dx, g[1] - dy) < 0.85 for dx, dy, _ in self.deferred_frontiers):
+                            self.deferred_frontiers.append((g[0], g[1], time.time() + 60.0))
+                            self.get_logger().info(
+                                f"High-gain doorway ({g[0]:.2f}, {g[1]:.2f}, gain={self.goal_gain:.0f}) stalled ({cnt}/{max_aborts}) -> deferred 60s!"
+                            )
+                    else:
+                        self.tried_frontiers.append(g)
                 min_vp = min(
                     (math.hypot(self.rx - vx, self.ry - vy) for vx, vy in self.scanned_viewpoints),
                     default=99.0,
                 )
                 if not self.bumper_hit and min_vp >= SWEEP_ON_PROGRESS_M:
-                    self.start_panoramic_sweep(stops=12)
+                    self.start_panoramic_sweep()
                 else:
                     self.explore_wait_until = now + 0.8
             return
@@ -968,7 +1107,7 @@ class RamuSlamNavBridge(Node):
                         default=99.0,
                     )
                     if min_vp >= 0.85:
-                        self.start_panoramic_sweep(stops=12)
+                        self.start_panoramic_sweep()
                     else:
                         self.explore_wait_until = time.time() + 0.5
                         self.nav_state = "AUTO_EXPLORING"
@@ -984,23 +1123,36 @@ class RamuSlamNavBridge(Node):
                     self._record_failed_goal(cur_goal[0], cur_goal[1])
                 if cur_goal is not None:
                     gkey = (round(cur_goal[0] * 2.0), round(cur_goal[1] * 2.0))
-                    cnt = self.goal_abort_counts.get(gkey, 0) + 1
-                    self.goal_abort_counts[gkey] = cnt
+                    prev_poses = self.goal_abort_poses.get(gkey, [])
+                    is_distinct_spot = all(math.hypot(self.rx - px, self.ry - py) >= 0.90 for px, py in prev_poses)
+                    if is_distinct_spot or self.goal_gain < 300.0:
+                        prev_poses.append((self.rx, self.ry))
+                        self.goal_abort_poses[gkey] = prev_poses
+                        cnt = self.goal_abort_counts.get(gkey, 0) + 1
+                        self.goal_abort_counts[gkey] = cnt
+                    else:
+                        # Same tight pocket -> defer instead of permanently killing a real room doorway!
+                        cnt = self.goal_abort_counts.get(gkey, 1)
+                        if not any(math.hypot(cur_goal[0] - dx, cur_goal[1] - dy) < 0.85 for dx, dy, _ in self.deferred_frontiers):
+                            self.deferred_frontiers.append((cur_goal[0], cur_goal[1], time.time() + 60.0))
+                            self.get_logger().info(
+                                f"Doorway ({cur_goal[0]:.2f}, {cur_goal[1]:.2f}, gain={self.goal_gain:.0f}) aborted from same spot -> deferred 60s!"
+                            )
                     if dist_to_goal >= 1.80:
                         if cnt == 2:
                             self.deferred_frontiers.append((cur_goal[0], cur_goal[1], time.time() + 75.0))
                             self.get_logger().info(
                                 f"Remote frontier ({cur_goal[0]:.2f}, {cur_goal[1]:.2f}) aborted 2x from pocket -> deferred 75s!"
                             )
-                        max_aborts = 4 if self.goal_gain >= 350.0 else 3
-                        if cnt >= max_aborts:
+                        max_aborts = 5 if self.goal_gain >= 300.0 else 3
+                        if is_distinct_spot and cnt >= max_aborts:
                             self.tried_frontiers.append(cur_goal)
                             self.get_logger().info(
-                                f"Frontier ({cur_goal[0]:.2f}, {cur_goal[1]:.2f}) aborted {cnt}x -> blacklisted!"
+                                f"Frontier ({cur_goal[0]:.2f}, {cur_goal[1]:.2f}) aborted {cnt}x (distinct spots) -> blacklisted!"
                             )
                     else:
-                        max_aborts = 3 if self.goal_gain >= 350.0 else 2
-                        if cnt >= max_aborts:
+                        max_aborts = 4 if self.goal_gain >= 300.0 else 2
+                        if (is_distinct_spot or self.goal_gain < 300.0) and cnt >= max_aborts:
                             self.tried_frontiers.append(cur_goal)
                             self.get_logger().info(
                                 f"Frontier ({cur_goal[0]:.2f}, {cur_goal[1]:.2f}) aborted {cnt}x -> blacklisted!"
@@ -1009,18 +1161,21 @@ class RamuSlamNavBridge(Node):
                 if (
                     self.exploring
                     and not self.bumper_hit
-                    and len(self.deferred_frontiers) >= 2
-                    and self.hub_retreat_count < 2
+                    and len(self.deferred_frontiers) >= 1
+                    and self.hub_retreat_count < 5
+                    and self.nav_state != "HUB_RETREAT"
                 ):
-                    hub_pt = next(
-                        ((hx, hy) for (hx, hy) in self.scanned_viewpoints if math.hypot(self.rx - hx, self.ry - hy) >= 1.50),
-                        None,
-                    )
+                    fx, fy, _ = self.deferred_frontiers[-1]
+                    hub_cands = [
+                        (hx, hy) for (hx, hy) in self.scanned_viewpoints
+                        if math.hypot(self.rx - hx, self.ry - hy) >= 1.25
+                    ]
+                    hub_pt = min(hub_cands, key=lambda h: math.hypot(h[0] - fx, h[1] - fy)) if hub_cands else None
                     if hub_pt is not None:
                         self.hub_retreat_count += 1
                         self.active_goal_handle = None
                         self.get_logger().info(
-                            f"Tight pocket blocked 2+ remote rooms -> Hub-Retreat to open viewpoint ({hub_pt[0]:.2f}, {hub_pt[1]:.2f})!"
+                            f"Dead-end pocket blocked frontier ({fx:.2f},{fy:.2f}) -> Topological Hub-Backtrack to junction ({hub_pt[0]:.2f}, {hub_pt[1]:.2f})!"
                         )
                         self.send_nav2_goal(hub_pt[0], hub_pt[1])
                         self.nav_state = "HUB_RETREAT"
@@ -1085,7 +1240,7 @@ class RamuSlamNavBridge(Node):
                     self.get_logger().info(
                         f"Sweep-on-Progress (direct): {min_vp:.2f} m from prior sweeps -> scanning 360° here!"
                     )
-                    self.start_panoramic_sweep(stops=12)
+                    self.start_panoramic_sweep()
                     return
         except Exception:
             self.nav_state = "IDLE"
@@ -1106,7 +1261,7 @@ class RamuSlamNavBridge(Node):
 
         # Save continuous Manhattan regularized architectural wall map as home_map.pgm
         _, cont_occ = regularize_walls(grid)
-        cont_occ = strip_interior_ghosts(cont_occ, (grid == -1), max_area=10)
+        cont_occ = strip_interior_ghosts(cont_occ, (grid == -1), max_area=30)
         pgm = np.full((h, w), 205, dtype=np.uint8)
         pgm[(grid >= 0) & (grid < 25)] = 254
         pgm[cont_occ > 0] = 0
@@ -1132,7 +1287,7 @@ class RamuSlamNavBridge(Node):
 
             # Architectural continuous Manhattan walls + subtle 25 cm safety halo + solid moire-free floor
             _, cont_occ = regularize_walls(grid)
-            cont_occ = strip_interior_ghosts(cont_occ, (grid == -1), max_area=10)
+            cont_occ = strip_interior_ghosts(cont_occ, (grid == -1), max_area=30)
             raw_free = ((grid >= 0) & (grid < 25)).astype(np.uint8)
             solid_free = cv2.morphologyEx(raw_free, cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8))
             halo = cv2.dilate(cont_occ, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
